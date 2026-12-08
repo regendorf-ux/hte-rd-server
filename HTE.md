@@ -7,6 +7,16 @@ is licensed under the GNU AGPL-3.0. This file lists the modifications and their 
 upstream's own record stays in `CHANGES.md`, and the credits are in `NOTICE` and `hte-console/NOTICE`. Branch `hte` is upstream's
 release tag plus the commits described here; changes to upstream files are small hooks marked `// HTE`.
 
+## HTE Remote 2.5.0 (2026-12-08) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
+
+- `src/policy.rs`, `src/relay_report.rs` (HTE lines only): `HTE_REMOTE_<X>` is read, the upstream `CORTENDESK_<X>` names no longer
+  (they were HTE's fallback since 2.0.0). Upstream's tests `tests/access_policy.rs` and `tests/relay_report.rs` set the HTE names (marked
+  `// HTE`), as HTE's own tests do. The relay report identifies as `hte-rd-server/<version>`, like the policy pull.
+- Image: `Dockerfile.hte` sets `HTE_CONSOLE_DATABASE=/data/hte-remote.sqlite`; `docker/hte/entrypoint.sh` checks the configured database,
+  no longer maps `CORTENDESK_*` names (it warns when one is set), and derives the advertised relay from the ID server clients are told
+  (`HTE_CONSOLE_ID_SERVER`) instead of from `APP_URL`, unless `HTE_REMOTE_RELAY_SERVER` is set.
+- hte-console 2.5.0: `hte-console/CHANGES.md`.
+
 ## HTE Remote 2.4.0 (2.4.1: a test fix, hbbs unchanged) on upstream CortenDesk Server 1.5.1 (1.5.0 and 1.5.1 merged)
 
 - Merged upstream 1.5.0 and 1.5.1 (hbbs 1.5.1-hte.1). 1.5.1 drops a `RequestRelay` or `RelayResponse` whose relay uuid is empty, over 128 bytes

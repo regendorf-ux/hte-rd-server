@@ -147,17 +147,18 @@ read. The most used variables:
 | `HTE_REMOTE_WEBRTC` | off | `1` passes RustDesk 1.5 WebRTC signalling; sessions it sets up bypass the relay (see `HTE.md`) |
 | `HTE_RELAY_GATE_PORT` | `21120` (image) | Loopback port of the relay gate; unset turns the gate off |
 
-Every `HTE_REMOTE_<X>` was `CORTENDESK_<X>` in CortenDesk. The old names are still read when the new one is unset, with a
-warning per name; `hte-console status` lists any in use (`env_old_names=`). The full list, including tuning and test
+Every `HTE_REMOTE_<X>` was `CORTENDESK_<X>` in CortenDesk. Since HTE Remote 2.5.0 the old names are no longer read; the image's
+entrypoint warns when one is still set. The full list, including tuning and test
 variables: [`hte-console/README.md`](hte-console/README.md) and, for `hbbs`/`hbbr`, [`docs/environment-variables.md`](docs/environment-variables.md).
 
 ### Upgrading from the CortenDesk image
 
 Same data directory, same key pair and secret, same ports. Stop CortenDesk, rename `CORTENDESK_*` to `HTE_REMOTE_*` in the
-environment (optional: the old names keep working), start this image on the same `data/` and `rustdesk/` directories, and add the
+environment, set `HTE_CONSOLE_DATABASE=/data/cortendesk.sqlite` (or rename that file, with its `-wal` and `-shm`, to the image's default
+`/data/hte-remote.sqlite`), start this image on the same `data/` and `rustdesk/` directories, and add the
 `/ws/*` routes to the proxy. hte-console checks the 41 CortenDesk migrations at start and only adds tables of its own, so the
 CortenDesk image can be started on the same data again. Backups made here are named `hte-remote-backup-<stamp>.tar` in
-CortenDesk's format; rename one to `cortendesk-backup-<stamp>.tar` to restore it there.
+CortenDesk's format; since 2.5.0 their manifest names the program `hte-remote`, which CortenDesk does not restore.
 
 ## Building
 

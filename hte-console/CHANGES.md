@@ -2,6 +2,29 @@
 
 New HTE code (AGPL-3.0), not a change to upstream. The fork-level statement is `../HTE.md`.
 
+## 2.5.0 (2026-12-08): CortenDesk 1.23.1 to 1.24.0 ported where it applies, the old name gone, the ID server's own name
+`hbbs` is 1.5.1-hte.2 (`../HTE.md`: only the dropped old setting names and the relay report's user agent).
+- Device editor: saving a device into a group the editor cannot reach is refused ("Pick an accessible device group."), also when the browser
+  posts a group the list did not offer; keeping the group a device already sits in stays allowed (CortenDesk 1.23.1). Test
+  `device_editor_refuses_a_group_out_of_reach` (`tests/pages7b.rs`).
+- Overview, "How sessions connected": a row (and the card's "Connection log" link) opens the connection log from the first day of the
+  range it counts (CortenDesk 1.23.1, #169).
+- **The name `cortendesk` is gone from HTE Remote's code and keys** (README, docs and the credits keep it where they credit). Backups
+  write `"app": "hte-remote"` in their manifest; a restore accepts that and `"cortendesk"` (every archive made before 2.5.0), so old archives
+  still restore. The lock and cache keys and the scheduler's task names are `hte-remote:*` (`hte-remote:backup`, `hte-remote:server-link:last-pull`,
+  `hte-remote:diagnostics:scheduler-heartbeat`, `hte-remote:close-stale-sessions`, ...): rows of the old keys are left to expire, which is why the
+  upgrade swaps with the container stopped. The `CORTENDESK_*` fallback for settings is gone (console and hbbs); the entrypoint warns when one is
+  still set, and `status` no longer prints `env_old_names`.
+- The image's database is `HTE_CONSOLE_DATABASE` (default `/data/hte-remote.sqlite`); the entrypoint checks that file and, when only the old
+  `/data/cortendesk.sqlite` is there, says to rename it with its `-wal` and `-shm` (or to point the variable at it).
+- The relay `hbbs` hands out follows the ID server clients are told (`HTE_CONSOLE_ID_SERVER`, port 21117) unless `HTE_REMOTE_RELAY_SERVER`
+  is set; before, it followed `APP_URL`'s host. So the native ports can have a name of their own (DNS only) while the console, the API and the
+  web client stay on `APP_URL` behind a proxy that carries only HTTPS.
+- `hte-console client-versions [<minimum>]`: the RustDesk version each approved device last reported, counted, and the devices below a
+  minimum (exit 3 while there are any). For the move of the console's name behind a proxy, which waits for every device to run a client
+  that knows the ID server's new name.
+- Removed: three CortenDesk logo files nothing used, and the old image workflow `hte-image.yml` (superseded by `hte-rd-server.yml` since 2.0).
+
 ## 2.4.1 (2026-11-08): a test fix
 The relay-gate test file now runs its two tests one at a time (they share fixed ports; CI on the 2.4.0 tag failed on that). No change to the programs. The 2.4.0 tag has no image.
 

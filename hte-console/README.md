@@ -26,7 +26,7 @@ says so).
 ## Command line
 
 `hte-console serve` (default) | `version` | `status` (name=value lines) | `migrate [--check]` | `backup [--no-copy]` |
-`restore <archive>` | `release-locks` | `db-copy <dest>` | `sweep` | the replay and fixture tools the tests use (`replay`, `seed-sql`, `page-seed`, `page-replay`, `web-signin-replay`).
+`restore <archive>` | `release-locks` | `db-copy <dest>` | `client-versions [<minimum>]` (the RustDesk version each approved device reports; exit 3 when one is below the minimum) | `sweep` | the replay and fixture tools the tests use (`replay`, `seed-sql`, `page-seed`, `page-replay`, `web-signin-replay`).
 
 ## Configuration
 
@@ -34,7 +34,7 @@ The variables most deployments set are in the repository's `README.md`. Every va
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HTE_CONSOLE_DATABASE` | (image: `/data/cortendesk.sqlite`) | The SQLite database; without it hte-console only proxies (`HTE_CONSOLE_UPSTREAM`) |
+| `HTE_CONSOLE_DATABASE` | (image: `/data/hte-remote.sqlite`; `/data/cortendesk.sqlite` before 2.5.0) | The SQLite database; without it hte-console only proxies (`HTE_CONSOLE_UPSTREAM`) |
 | `HTE_CONSOLE_LISTEN` | `0.0.0.0:8080` | Listen address |
 | `APP_KEY` / `HTE_CONSOLE_APP_KEY_FILE` | `/data/.app_key` | Laravel-compatible key for encrypted columns and settings |
 | `APP_URL`, `HTE_CONSOLE_PUBLIC_URL` | | Public origin; links and the OIDC redirect URI come from it, never from the Host header |
@@ -65,8 +65,8 @@ The variables most deployments set are in the repository's `README.md`. Every va
 | `HTE_CONSOLE_UPSTREAM`, `HTE_CONSOLE_FIXTURES`, `HTE_CONSOLE_CAPTURE_*`, `HTE_CONSOLE_SANITISE_*`, `HTE_CONSOLE_PAGES` | | Proxy and fixture capture, for running beside the previous console |
 | `HTE_CONSOLE_OIDC_ALLOW_HTTP`, `HTE_FAKE_IDP_*`, `HTE_PAGEREPLAY_*`, `HTE_WEBREPLAY_*`, `HTE_SNAPSHOT_MASK_TOKENS`, `HTE_CONSOLE_CLOCK_START` | | Tests and replays only, never on a server |
 
-Every `HTE_REMOTE_<X>` was `CORTENDESK_<X>`: the old name is read when the new one is unset or empty, with one warning per
-name (`src/envvar.rs`); `hte-console status` lists old names in use. `tests/naming.rs` keeps the old name off the screen.
+Every `HTE_REMOTE_<X>` was `CORTENDESK_<X>`; since 2.5.0 the old names are not read (`src/envvar.rs`), and the image's
+entrypoint warns when one is set. `tests/naming.rs` keeps the old name off the screen.
 
 ## Compatibility with the previous console
 
