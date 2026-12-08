@@ -1094,6 +1094,14 @@ pub fn save(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
             errors.insert("formRustdeskId".into(), json!(message));
         }
     }
+    // The select lists only the groups this person reaches, but the browser posts the value: refuse any other (CortenDesk 1.23.1).
+    // Keeping the group the device is already in is allowed: a device a person owns can sit in a group they cannot see.
+    if errors.is_empty() && group != 0 {
+        let current = editing.as_ref().map_or(0, |d| d.val("device_group_id").to_int());
+        if group != current && !accessible_groups(ctx, c)?.iter().any(|g| g.id() == group) {
+            errors.insert("formGroupId".into(), json!("Pick an accessible device group."));
+        }
+    }
     if !errors.is_empty() {
         let mut values = Map::new();
         for (k, v) in [("rustdesk_id", json!(rid)), ("alias", json!(alias)), ("note", json!(note)), ("group", json!(group)), ("user", json!(owner)), ("strategy", json!(strategy)), ("can_initiate", json!(can_initiate))] {
@@ -1106,6 +1114,7 @@ pub fn save(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
                 "formRustdeskId" => "rustdesk_id",
                 "formAlias" => "alias",
                 "formNote" => "note",
+                "formGroupId" => "group_id",
                 other => other,
             };
             by_field.insert(f.to_string(), v.clone());

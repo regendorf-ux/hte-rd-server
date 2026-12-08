@@ -26,12 +26,13 @@
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label class="form-label">Group</label>
-                                <select class="form-select" name="group_id">
+                                <select class="form-select{{ ' is-invalid' if modal.errors.group_id is defined else '' }}" name="group_id">
                                     <option value="0">No group</option>
                                     {% for g in modal.groups %}
                                         <option value="{{ g.id }}"{{ ' selected' if modal.values.group == g.id else '' }}>{{ g.name }}</option>
                                     {% endfor %}
                                 </select>
+                                {% if modal.errors.group_id is defined %}<div class="invalid-feedback">{{ modal.errors.group_id }}</div>{% endif %}
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label class="form-label">Owner</label>

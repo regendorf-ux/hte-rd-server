@@ -86,7 +86,7 @@
         <div class="card">
             <div class="card-header">
                 <h5 class="card-title">How sessions connected</h5>
-                <div class="rd-card-sub">{{ paths.total }} {{ 'session' | plural(paths.total) }} · last {{ range }} days · <a href="/logs/connections">Connection log</a></div>
+                <div class="rd-card-sub">{{ paths.total }} {{ 'session' | plural(paths.total) }} · last {{ range }} days · <a href="/logs/connections?dateFrom={{ paths.from }}">Connection log</a></div>
             </div>
             <div class="card-body">
                 {% if paths.total > 0 %}
@@ -94,7 +94,7 @@
                     {% for p in paths['items'] %}
                     <li class="rd-barlist-item {{ p.tone }}">
                         <div class="rd-barlist-head">
-                            <a class="rd-barlist-label" href="/logs/connections?path={{ p.id }}">{{ p.label }}</a>
+                            <a class="rd-barlist-label" href="/logs/connections?path={{ p.id }}&amp;dateFrom={{ paths.from }}">{{ p.label }}</a>
                             <span class="rd-barlist-count">{{ p.count }}</span>
                             <span class="rd-barlist-pct">{{ p.pct }}%</span>
                         </div>

@@ -380,7 +380,7 @@ async fn device_writes() {
     assert_eq!(r.status, 302);
     assert_eq!(h.count("devices where rustdesk_id = '2001'"), 1);
     let r = h.post_form("/devices/save", &cookie, &[tok(), ("id", "0"), ("rustdesk_id", "2001"), ("return", "/devices")]).await;
-    assert_eq!(r.status, 422);
+    assert_eq!(r.status, 422, "{}", r.body);
     assert!(r.body.contains("This ID is already registered, possibly to another user or group."), "{}", r.body);
     // delete, restore, destroy
     let r = h.post_form("/devices/bulk", &cookie, &[tok(), ("do", "delete"), ("selected[]", "2"), ("back", "")]).await;
@@ -413,6 +413,41 @@ async fn device_writes() {
     assert!(r.body.contains("This ID is waiting in the Pending tab. Approve or reject it there."));
     h.post_form("/devices/act", &cookie, &[tok(), ("do", "destroy"), ("id", "6"), ("back", "trashed=1")]).await;
     assert_eq!(h.count("devices where id = 6"), 0, "deleting it for good frees the ID");
+}
+
+/// CortenDesk 1.23.1: the device editor refuses a group the editor cannot reach, even when the browser posts it; keeping a device in
+/// the group it already sits in (a device the person owns, in a group they cannot see) is allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn device_editor_refuses_a_group_out_of_reach() {
+    let h = harness().await;
+    h.sql(r#"update roles set permissions = '{"device":"rw"}' where id = 1"#);
+    h.sql("update users set role_id = 1 where id = 2");
+    h.sql("insert into device_group_user (device_group_id, user_id) values (1, 2)");
+    h.sql("update devices set user_id = 2 where id = 2");
+    let dana = h.login(&sid("devgroupdana"), 2, json!({}));
+    let save = |id: &'static str, group: &'static str| [tok(), ("id", id), ("alias", "Moved"), ("note", ""), ("group_id", group), ("user_id", "2"), ("can_initiate", "1"), ("strategy_id", "0"), ("return", "/devices")];
+    let r = h.post_form("/devices/save", &dana, &save("1", "2")).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(r.body.contains("Pick an accessible device group."), "{}", r.body);
+    assert_eq!(h.text("select cast(device_group_id as text) from devices where id = 1"), "1", "nothing saved");
+    assert_ne!(h.text("select coalesce(alias, '') from devices where id = 1"), "Moved");
+    // a new device into a group out of reach: refused too
+    let r = h.post_form("/devices/save", &dana, &[tok(), ("id", "0"), ("rustdesk_id", "2002"), ("group_id", "2"), ("user_id", "2"), ("return", "/devices")]).await;
+    assert_eq!(r.status, 422);
+    assert_eq!(h.count("devices where rustdesk_id = '2002'"), 0);
+    // a group in reach, no group, and the group the device already sits in all save
+    let r = h.post_form("/devices/save", &dana, &save("1", "1")).await;
+    assert_eq!(r.status, 302, "{}", r.body);
+    let r = h.post_form("/devices/save", &dana, &save("2", "2")).await;
+    assert_eq!(r.status, 302, "{}", r.body);
+    assert_eq!(h.text("select alias from devices where id = 2"), "Moved");
+    let r = h.post_form("/devices/save", &dana, &save("2", "0")).await;
+    assert_eq!(r.status, 302, "{}", r.body);
+    assert_eq!(h.text("select coalesce(cast(device_group_id as text), 'NULL') from devices where id = 2"), "NULL");
+    // an administrator reaches every group
+    let admin = h.login(&sid("devgroupadmin"), 1, json!({}));
+    let r = h.post_form("/devices/save", &admin, &save("1", "2")).await;
+    assert_eq!(r.status, 302, "{}", r.body);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -234,6 +234,8 @@ pub fn index(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
         let tones = [("lan", "rd-tone-teal"), ("direct", "rd-tone-blue"), ("relay", "rd-tone-amber"), ("unknown", "rd-tone-muted")];
         Some(json!({
             "total": total,
+            // the day the counts start, so a row opens the connection log with the rows it counts (CortenDesk 1.23.1, #169)
+            "from": day(ctx.now - (range - 1) * 86400),
             "items": crate::path::FILTERS.iter().map(|(k, label)| {
                 let count = n(k);
                 let tone = tones.iter().find(|t| t.0 == *k).map_or("rd-tone-muted", |t| t.1);

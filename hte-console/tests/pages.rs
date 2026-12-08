@@ -449,6 +449,17 @@ async fn connection_paths_show_in_the_log_the_export_and_the_dashboard() {
     // the dashboard: the five sessions (one of them relayed)
     let dash = h.get("/", &cookie).await.body;
     assert!(dash.contains("How sessions connected") && dash.contains("5 sessions"), "{dash}");
+    // CortenDesk 1.23.1 (#169): a row opens the log with the rows it counts, so it carries the first day of the range;
+    // a session older than the range is not counted and not listed
+    h.sql("insert into audit_connections (rustdesk_id, from_peer, from_name, ip, conn_type, path, relay_session_id, created_at) values ('2006', '555', 'Ancient PC', '10.1.1.6', 0, 'lan', null, '2020-01-01 10:00:00')");
+    let dash = h.get("/", &cookie).await.body;
+    assert!(dash.contains("5 sessions"), "the old session is outside the range");
+    let from = chrono::DateTime::from_timestamp(NOW - 13 * 86400, 0).unwrap().format("%Y-%m-%d").to_string(); // the console's clock in this harness
+    let link = format!("/logs/connections?path=lan&amp;dateFrom={from}");
+    assert!(dash.contains(&link), "{link} in {dash}");
+    let listed = h.get(&link.replace("&amp;", "&"), &cookie).await.body;
+    assert!(listed.contains("Lan PC") && !listed.contains("Ancient PC"));
+    assert!(only("lan").await.contains("Ancient PC"), "without the date the log lists it");
 }
 
 #[tokio::test(flavor = "multi_thread")]
