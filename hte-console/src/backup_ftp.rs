@@ -795,7 +795,7 @@ impl<'a> Client<'a> {
         });
         self.names(conn)?;
 
-        let name = format!("cortendesk-write-test-{}.tmp", hex::encode(rand::random::<[u8; 3]>()));
+        let name = format!("hte-remote-write-test-{}.tmp", hex::encode(rand::random::<[u8; 3]>()));
         let dir = std::env::temp_dir();
         let file = dir.join(format!("ftp-test-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::write(&file, "HTE Remote connection test. Safe to delete.\n").map_err(|e| format!("cannot write a temporary file: {}", io_text(&e)))?;
@@ -1165,24 +1165,24 @@ mod tests {
         let f = serve("secret", false, false);
         let t = ftp(&f, "secret", "backups/hte");
         let tmp = tempfile::tempdir().unwrap();
-        let local = archive(tmp.path(), "cortendesk-backup-20260101-030000.tar", &[7u8; 5000]);
+        let local = archive(tmp.path(), "hte-remote-backup-20260101-030000.tar", &[7u8; 5000]);
 
         // the directory is created on the way in, an empty listing is an empty list
         assert_eq!(t.list().unwrap(), vec![]);
         assert!(f.fs.lock().unwrap().dirs.contains("backups/hte"));
 
-        t.put(&local, "cortendesk-backup-20260101-030000.tar").unwrap();
-        assert_eq!(f.fs.lock().unwrap().files["backups/hte/cortendesk-backup-20260101-030000.tar"].len(), 5000);
-        assert_eq!(t.list().unwrap(), vec![("cortendesk-backup-20260101-030000.tar".to_string(), Some(5000))]);
+        t.put(&local, "hte-remote-backup-20260101-030000.tar").unwrap();
+        assert_eq!(f.fs.lock().unwrap().files["backups/hte/hte-remote-backup-20260101-030000.tar"].len(), 5000);
+        assert_eq!(t.list().unwrap(), vec![("hte-remote-backup-20260101-030000.tar".to_string(), Some(5000))]);
 
         // the same size already there: nothing is sent again
-        f.fs.lock().unwrap().files.insert("backups/hte/cortendesk-backup-20260101-030000.tar".into(), vec![7u8; 5000]);
-        t.put(&local, "cortendesk-backup-20260101-030000.tar").unwrap();
+        f.fs.lock().unwrap().files.insert("backups/hte/hte-remote-backup-20260101-030000.tar".into(), vec![7u8; 5000]);
+        t.put(&local, "hte-remote-backup-20260101-030000.tar").unwrap();
 
         // a short copy is replaced
-        f.fs.lock().unwrap().files.insert("backups/hte/cortendesk-backup-20260101-030000.tar".into(), vec![0u8; 10]);
-        t.put(&local, "cortendesk-backup-20260101-030000.tar").unwrap();
-        assert_eq!(f.fs.lock().unwrap().files["backups/hte/cortendesk-backup-20260101-030000.tar"].len(), 5000);
+        f.fs.lock().unwrap().files.insert("backups/hte/hte-remote-backup-20260101-030000.tar".into(), vec![0u8; 10]);
+        t.put(&local, "hte-remote-backup-20260101-030000.tar").unwrap();
+        assert_eq!(f.fs.lock().unwrap().files["backups/hte/hte-remote-backup-20260101-030000.tar"].len(), 5000);
 
         let msg = t.test().unwrap();
         assert!(msg.starts_with("Connected to FTP 127.0.0.1:"), "{msg}");
@@ -1190,10 +1190,10 @@ mod tests {
         // the test file is gone again
         assert_eq!(f.fs.lock().unwrap().files.len(), 1);
 
-        t.delete("cortendesk-backup-20260101-030000.tar").unwrap();
+        t.delete("hte-remote-backup-20260101-030000.tar").unwrap();
         assert!(f.fs.lock().unwrap().files.is_empty());
-        let e = t.delete("cortendesk-backup-20260101-030000.tar").unwrap_err();
-        assert_eq!(e, "FTP delete of cortendesk-backup-20260101-030000.tar failed: No such file.");
+        let e = t.delete("hte-remote-backup-20260101-030000.tar").unwrap_err();
+        assert_eq!(e, "FTP delete of hte-remote-backup-20260101-030000.tar failed: No such file.");
     }
 
     #[test]
@@ -1226,9 +1226,9 @@ mod tests {
         let f = serve("secret", true, false);
         let t = ftp(&f, "secret", "");
         let tmp = tempfile::tempdir().unwrap();
-        let local = archive(tmp.path(), "cortendesk-backup-20260102-030000.tar", &[1u8; 300]);
-        t.put(&local, "cortendesk-backup-20260102-030000.tar").unwrap();
-        assert_eq!(t.list().unwrap(), vec![("cortendesk-backup-20260102-030000.tar".to_string(), Some(300))]);
+        let local = archive(tmp.path(), "hte-remote-backup-20260102-030000.tar", &[1u8; 300]);
+        t.put(&local, "hte-remote-backup-20260102-030000.tar").unwrap();
+        assert_eq!(t.list().unwrap(), vec![("hte-remote-backup-20260102-030000.tar".to_string(), Some(300))]);
         assert!(t.test().unwrap().ends_with("The server refused passive mode, so active mode is used."));
     }
 
@@ -1237,9 +1237,9 @@ mod tests {
         let f = serve("secret", false, true);
         let t = ftp(&f, "secret", "");
         let tmp = tempfile::tempdir().unwrap();
-        let local = archive(tmp.path(), "cortendesk-backup-20260103-030000.tar", &[1u8; 30]);
-        t.put(&local, "cortendesk-backup-20260103-030000.tar").unwrap();
-        assert_eq!(t.list().unwrap(), vec![("cortendesk-backup-20260103-030000.tar".to_string(), None)]);
+        let local = archive(tmp.path(), "hte-remote-backup-20260103-030000.tar", &[1u8; 30]);
+        t.put(&local, "hte-remote-backup-20260103-030000.tar").unwrap();
+        assert_eq!(t.list().unwrap(), vec![("hte-remote-backup-20260103-030000.tar".to_string(), None)]);
     }
 
     #[test]
@@ -1272,16 +1272,16 @@ mod tests {
         let mut t = ftp(&f, "secret", "backups");
         t.tls = true;
         let tmp = tempfile::tempdir().unwrap();
-        let local = archive(tmp.path(), "cortendesk-backup-20260104-030000.tar", &[9u8; 70_000]);
+        let local = archive(tmp.path(), "hte-remote-backup-20260104-030000.tar", &[9u8; 70_000]);
 
         assert_eq!(t.list().unwrap(), vec![]);
-        t.put(&local, "cortendesk-backup-20260104-030000.tar").unwrap();
-        assert_eq!(f.fs.lock().unwrap().files["backups/cortendesk-backup-20260104-030000.tar"].len(), 70_000);
-        assert_eq!(t.list().unwrap(), vec![("cortendesk-backup-20260104-030000.tar".to_string(), Some(70_000))]);
+        t.put(&local, "hte-remote-backup-20260104-030000.tar").unwrap();
+        assert_eq!(f.fs.lock().unwrap().files["backups/hte-remote-backup-20260104-030000.tar"].len(), 70_000);
+        assert_eq!(t.list().unwrap(), vec![("hte-remote-backup-20260104-030000.tar".to_string(), Some(70_000))]);
 
         let msg = t.test().unwrap();
         assert!(msg.starts_with("Connected to FTPS 127.0.0.1:") && msg.ends_with("Listing, upload and delete work."), "{msg}");
-        t.delete("cortendesk-backup-20260104-030000.tar").unwrap();
+        t.delete("hte-remote-backup-20260104-030000.tar").unwrap();
         assert!(f.fs.lock().unwrap().files.is_empty());
 
         // a wrong password over TLS is still said plainly

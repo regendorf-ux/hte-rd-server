@@ -89,7 +89,7 @@ async fn harness_with(o: Opts) -> H {
     capture_logs();
     sodiumoxide::init().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let clock = Arc::new(AtomicI64::new(if o.real_time { chrono::Utc::now().timestamp() } else { T0 }));
     let (ck1, ck2) = (clock.clone(), clock.clone());
     let real = o.real_time;

@@ -1,4 +1,4 @@
-//! The console's SQLite file, shared with the previous console (`/data/cortendesk.sqlite`), and Eloquent's write rules.
+//! The console's SQLite file (`HTE_CONSOLE_DATABASE`), once shared with the previous console, and Eloquent's write rules.
 //!
 //! No schema changes: the previous console owns the schema and its migrations. Writes bind values with the types PDO uses under
 //! Laravel (ints as INTEGER, booleans as 0/1, everything else as TEXT), so SQLite's column affinity stores exactly

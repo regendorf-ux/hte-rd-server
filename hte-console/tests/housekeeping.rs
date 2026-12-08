@@ -43,7 +43,7 @@ fn dec(key: &str, payload: &str) -> String {
 /// A "previous console" install: a database with some of everything, the app key, hbbs's files.
 fn world(key: &str) -> World {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("cortendesk.sqlite");
+    let db = dir.path().join("hte-remote.sqlite");
     let c = Connection::open(&db).unwrap();
     c.pragma_update(None, "journal_mode", "WAL").unwrap();
     schema(&c);
@@ -191,7 +191,7 @@ fn archive_has_php_layout() {
 
     // the manifest: the previous console's keys, in the previous console's order, pretty printed with four spaces
     let text = std::fs::read_to_string(w.dir.path().join("x/manifest.json")).unwrap();
-    assert!(text.starts_with("{\n    \"format\": 1,\n    \"app\": \"cortendesk\",\n    \"app_version\": \"1.15.0-hte.1\",\n    \"created_at\": \"2026-10-24T04:10:30+00:00\",\n    \"trigger\": \"manual\",\n    \"app_url\": \"https://rustdesk.example.test\",\n    \"db_driver\": \"sqlite\",\n    \"tables\": {\n"), "{text}");
+    assert!(text.starts_with("{\n    \"format\": 1,\n    \"app\": \"hte-remote\",\n    \"app_version\": \"1.15.0-hte.1\",\n    \"created_at\": \"2026-10-24T04:10:30+00:00\",\n    \"trigger\": \"manual\",\n    \"app_url\": \"https://rustdesk.example.test\",\n    \"db_driver\": \"sqlite\",\n    \"tables\": {\n"), "{text}");
     let m: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(m["tables"]["users"], 2);
     assert_eq!(m["tables"]["settings"], 6);
@@ -219,7 +219,7 @@ fn archive_has_php_layout() {
     assert_eq!(left.len(), 2, "{left:?}");
     // the lock is given back
     let c = w.env.open().unwrap();
-    assert_eq!(c.query_row::<i64, _, _>("select count(*) from cache_locks where key = 'p-cortendesk:backup'", [], |r| r.get(0)).unwrap(), 0);
+    assert_eq!(c.query_row::<i64, _, _>("select count(*) from cache_locks where key = 'p-hte-remote:backup'", [], |r| r.get(0)).unwrap(), 0);
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn round_trip_rust_to_rust() {
     let c = w.env.open().unwrap();
     assert_eq!(c.query_row::<String, _, _>("select payload from sessions where id = 's1'", [], |r| r.get(0)).unwrap(), "newer");
     assert_eq!(c.query_row::<i64, _, _>("select count(*) from cache_locks where key = 'p-other'", [], |r| r.get(0)).unwrap(), 1);
-    assert_eq!(c.query_row::<i64, _, _>("select count(*) from cache_locks where key = 'p-cortendesk:backup'", [], |r| r.get(0)).unwrap(), 0, "our own lock is given back");
+    assert_eq!(c.query_row::<i64, _, _>("select count(*) from cache_locks where key = 'p-hte-remote:backup'", [], |r| r.get(0)).unwrap(), 0, "our own lock is given back");
     drop(c);
     // hbbs's files are staged for the next start, whole, under their final modes
     assert_eq!(r.files, ["id_ed25519", "id_ed25519.pub", "db_v2.sqlite3"]);
@@ -504,6 +504,9 @@ fn damaged_archives_are_refused_before_anything_is_touched() {
     };
     for (manifest, want) in [
         (r#"{"app":"other","format":1,"tables":{}}"#, "That file is not an HTE Remote backup."),
+        (r#"{"format":1,"tables":{}}"#, "That file is not an HTE Remote backup."),
+        // both names pass the name check (the format check is what refuses these): the archives of 2.5.0 on, and the ones before
+        (r#"{"app":"hte-remote","format":2,"tables":{}}"#, "format this version cannot read"),
         (r#"{"app":"cortendesk","format":2,"tables":{}}"#, "format this version cannot read"),
         (r#"{"app":"cortendesk","format":1,"app_version":"9.9","tables":{"brand_new_table":1}}"#, "contains tables this install does not have (brand_new_table)"),
     ] {
@@ -554,7 +557,7 @@ fn a_killed_run_leaves_no_trace_the_next_run_trips_on() {
         std::fs::write(w.env.backups_dir.join(d).join("junk"), "x").unwrap();
     }
     // and a lock row held by a dead owner that has run out
-    w.env.open().unwrap().execute("insert into cache_locks (key, owner, expiration) values ('p-cortendesk:backup', 'dead', 5)", []).unwrap();
+    w.env.open().unwrap().execute("insert into cache_locks (key, owner, expiration) values ('p-hte-remote:backup', 'dead', 5)", []).unwrap();
     let made = backup::create(&w.env, "manual", NOW).unwrap();
     let names: Vec<String> = std::fs::read_dir(&w.env.backups_dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(names.len(), 2, "{names:?}");
@@ -564,13 +567,13 @@ fn a_killed_run_leaves_no_trace_the_next_run_trips_on() {
 #[test]
 fn backup_and_restore_exclude_each_other_through_phps_lock() {
     let w = world(KEY_A);
-    // The previous console's Settings -> Backups holds `cortendesk:backup` (3600 s)
-    w.env.open().unwrap().execute("insert into cache_locks (key, owner, expiration) values ('p-cortendesk:backup', 'old-owner', ?)", [NOW + 3000]).unwrap();
+    // Settings -> Backups (another process) holds the backup lock (3600 s)
+    w.env.open().unwrap().execute("insert into cache_locks (key, owner, expiration) values ('p-hte-remote:backup', 'old-owner', ?)", [NOW + 3000]).unwrap();
     assert_eq!(backup::create(&w.env, "manual", NOW).unwrap_err(), "Another backup or restore is still running.");
     let tar = php_style_archive(w.dir.path(), KEY_A, false, false);
     assert_eq!(backup::restore(&w.env, &tar, NOW, &no_hook).unwrap_err(), "Another backup or restore is still running.");
     // The previous console's lock is still there, untouched
-    assert_eq!(w.env.open().unwrap().query_row::<String, _, _>("select owner from cache_locks where key = 'p-cortendesk:backup'", [], |r| r.get(0)).unwrap(), "old-owner");
+    assert_eq!(w.env.open().unwrap().query_row::<String, _, _>("select owner from cache_locks where key = 'p-hte-remote:backup'", [], |r| r.get(0)).unwrap(), "old-owner");
 }
 
 #[test]
@@ -762,7 +765,7 @@ fn retention_runs_after_each_backup_and_a_failure_is_recorded() {
     // a failure (the backup directory cannot be written): recorded without a name, nothing half-written
     c.execute("update settings set value = 'none' where key = 'backup_target'", []).unwrap();
     let mut broken = w.env.clone();
-    broken.backups_dir = w.dir.path().join("cortendesk.sqlite").join("nope"); // below a file
+    broken.backups_dir = w.dir.path().join("hte-remote.sqlite").join("nope"); // below a file
     let o = housekeeping::backup_command(&broken, false, NOW + 8 * 86_400).unwrap();
     assert!(!o.ok && o.lines[0].starts_with("Backup failed: "), "{:?}", o.lines);
     let last = result(&c);
@@ -897,9 +900,9 @@ fn jobs_env_parsing() {
 
 #[test]
 fn mutex_names_are_phps_for_the_backup_entry() {
-    // sha1("30 3 * * *the previous console's command cortendesk:backup --scheduled"), as Event::mutexName() builds it
+    // sha1("30 3 * * *the previous console's command hte-remote:backup --scheduled"), as Event::mutexName() builds it
     use sha1::Digest;
-    let want = format!("framework/schedule-{}", hex::encode(sha1::Sha1::digest(b"30 3 * * *php artisan cortendesk:backup --scheduled")));
+    let want = format!("framework/schedule-{}", hex::encode(sha1::Sha1::digest(b"30 3 * * *php artisan hte-remote:backup --scheduled")));
     assert_eq!(Job::Backup.mutex_name(), want);
     assert_eq!(Job::Backup.expression(), "30 3 * * *");
     assert_eq!(Job::PruneLogs.expression(), "10 4 * * *");

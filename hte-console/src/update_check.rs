@@ -1,8 +1,8 @@
-//! The sidebar's release check (phase 9). The previous console read `cortendesk.latest_version`, which its own pages filled from upstream
+//! The sidebar's release check (phase 9). The previous console read a latest-version setting, which its own pages filled from upstream
 //! CortenDesk's releases; HTE Remote is its own program now, so hte-console asks its own repository instead: the public GitHub
 //! API's tag list (no token, nothing about the installation sent but the request itself), about once a day, and caches the newest
-//! `hte-rd-server-v<x.y.z>` tag where the pages read it. `HTE_REMOTE_UPDATE_CHECK=0` turns it off (old name:
-//! `CORTENDESK_UPDATE_CHECK`); `HTE_REMOTE_UPDATE_REPO` points it at another `owner/name`.
+//! `hte-rd-server-v<x.y.z>` tag where the pages read it. `HTE_REMOTE_UPDATE_CHECK=0` turns it off;
+//! `HTE_REMOTE_UPDATE_REPO` points it at another `owner/name`.
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ const RETRY: u64 = 3600;
 /// Kept a little over two days, so one failed day does not turn the line to "unknown".
 const KEEP: i64 = 50 * 3600;
 
-/// `filter_var(..., FILTER_VALIDATE_BOOL)` with true as the default, as the previous console read `cortendesk.update_check`.
+/// `filter_var(..., FILTER_VALIDATE_BOOL)` with true as the default, as the previous console read its update-check setting.
 pub fn enabled() -> bool {
     match crate::envvar::var("HTE_REMOTE_UPDATE_CHECK") {
         Ok(v) if !v.trim().is_empty() => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),

@@ -55,7 +55,7 @@ pub fn pane(ctx: &Ctx, c: &Connection, tab: &str) -> Result<Value, Fault> {
         "test": ctx.flashed.get("backup_test").cloned().filter(|v| v.is_object()).unwrap_or(Value::Null),
         "f": json!({"ftp_host": "", "ftp_port": "21", "ftp_username": "", "ftp_path": "", "ftp_tls": false, "s3_endpoint": "", "s3_region": "", "s3_bucket": "", "s3_prefix": "", "s3_access_key": "", "s3_path_style": false}), "ftp_password_set": false, "s3_secret_set": false,
     });
-    // The previous console prints `config('cortendesk.backups_path')` whether or not the directory works, and on every tab
+    // The previous console prints the backups path whether or not the directory works, and on every tab
     out["dir"] = json!(crate::envvar::var("HTE_CONSOLE_BACKUPS_DIR").ok().or_else(|| crate::envvar::var("HTE_REMOTE_BACKUPS_PATH").ok()).filter(|v| !v.is_empty()).unwrap_or_else(|| "/data/backups".into()));
     if tab != "backups" {
         return Ok(out);
@@ -120,7 +120,7 @@ fn writer(ctx: &Ctx) -> Option<Reply> {
     (!ctx.allows("setting", "rw")).then(|| abort(403))
 }
 
-/// POST /settings/backups/run: `cortendesk:backup` (manual).
+/// POST /settings/backups/run: a manual backup.
 pub fn run(ctx: &Ctx, c: &Connection, _: &Req) -> Result<Reply, Fault> {
     if let Some(r) = writer(ctx) {
         return Ok(r);

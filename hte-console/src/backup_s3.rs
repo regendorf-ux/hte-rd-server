@@ -292,10 +292,10 @@ mod tests {
 
     #[test]
     fn labels_and_defaults() {
-        let s = S3 { bucket: " bk ".into(), region: "".into(), access_key: "a".into(), secret_key: "s".into(), endpoint: "".into(), prefix: " /cortendesk/ ".into(), path_style: false };
-        assert_eq!(s.label(), "S3 bucket bk/cortendesk");
+        let s = S3 { bucket: " bk ".into(), region: "".into(), access_key: "a".into(), secret_key: "s".into(), endpoint: "".into(), prefix: " /hte-remote/ ".into(), path_style: false };
+        assert_eq!(s.label(), "S3 bucket bk/hte-remote");
         assert_eq!(s.endpoint(), "https://s3.us-east-1.amazonaws.com");
-        assert_eq!(s.prefix(), "cortendesk/");
+        assert_eq!(s.prefix(), "hte-remote/");
         let s = S3 { prefix: "".into(), region: "eu-west-1".into(), ..s };
         assert_eq!(s.label(), "S3 bucket bk");
         assert_eq!(s.endpoint(), "https://s3.eu-west-1.amazonaws.com");
@@ -350,15 +350,15 @@ mod tests {
     }
 
     fn client(endpoint: &str) -> S3 {
-        S3 { bucket: "bk".into(), region: "us-east-1".into(), access_key: "AK".into(), secret_key: "SK".into(), endpoint: endpoint.into(), prefix: "cortendesk".into(), path_style: true }
+        S3 { bucket: "bk".into(), region: "us-east-1".into(), access_key: "AK".into(), secret_key: "SK".into(), endpoint: endpoint.into(), prefix: "hte-remote".into(), path_style: true }
     }
 
     #[test]
     fn put_list_delete_test_against_a_fake_server() {
         let (url, seen) = fake(|m, t| match (m, t) {
             ("PUT", _) | ("DELETE", _) => (200, String::new()),
-            ("GET", t) if t.contains("continuation-token=NEXT") => (200, "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>cortendesk/b.tar</Key><Size>7</Size></Contents></ListBucketResult>".into()),
-            ("GET", t) if t.contains("max-keys=1000") => (200, "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>NEXT</NextContinuationToken><Contents><Key>cortendesk/a.tar</Key><Size>5</Size></Contents><Contents><Key>cortendesk/sub/c.tar</Key><Size>1</Size></Contents><Contents><Key>cortendesk/</Key><Size>0</Size></Contents></ListBucketResult>".into()),
+            ("GET", t) if t.contains("continuation-token=NEXT") => (200, "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>hte-remote/b.tar</Key><Size>7</Size></Contents></ListBucketResult>".into()),
+            ("GET", t) if t.contains("max-keys=1000") => (200, "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>NEXT</NextContinuationToken><Contents><Key>hte-remote/a.tar</Key><Size>5</Size></Contents><Contents><Key>hte-remote/sub/c.tar</Key><Size>1</Size></Contents><Contents><Key>hte-remote/</Key><Size>0</Size></Contents></ListBucketResult>".into()),
             ("GET", _) => (200, "<ListBucketResult></ListBucketResult>".into()),
             _ => (400, String::new()),
         });
@@ -369,18 +369,18 @@ mod tests {
         s3.put(&f, "x.tar").unwrap();
         assert_eq!(s3.list().unwrap(), vec![("a.tar".to_string(), Some(5)), ("b.tar".to_string(), Some(7))]);
         s3.delete("a.tar").unwrap();
-        assert_eq!(s3.test().unwrap(), "Connected to S3 bucket bk/cortendesk.");
+        assert_eq!(s3.test().unwrap(), "Connected to S3 bucket bk/hte-remote.");
         let seen = seen.lock().unwrap();
         let put = &seen[0];
-        assert_eq!((put.0.as_str(), put.1.as_str()), ("PUT", "/bk/cortendesk/x.tar"));
+        assert_eq!((put.0.as_str(), put.1.as_str()), ("PUT", "/bk/hte-remote/x.tar"));
         assert_eq!(put.3, b"hello");
         assert_eq!(put.2["x-amz-content-sha256"], sha256_hex(b"hello"));
         assert_eq!(put.2["content-type"], "application/x-tar");
         assert!(put.2["authorization"].starts_with("AWS4-HMAC-SHA256 Credential=AK/") && put.2["authorization"].contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date"));
-        assert_eq!(seen[1].1, "/bk/?list-type=2&max-keys=1000&prefix=cortendesk%2F");
+        assert_eq!(seen[1].1, "/bk/?list-type=2&max-keys=1000&prefix=hte-remote%2F");
         assert!(seen[2].1.contains("continuation-token=NEXT"));
-        assert_eq!((seen[3].0.as_str(), seen[3].1.as_str()), ("DELETE", "/bk/cortendesk/a.tar"));
-        assert_eq!(seen[4].1, "/bk/?list-type=2&max-keys=1&prefix=cortendesk%2F");
+        assert_eq!((seen[3].0.as_str(), seen[3].1.as_str()), ("DELETE", "/bk/hte-remote/a.tar"));
+        assert_eq!(seen[4].1, "/bk/?list-type=2&max-keys=1&prefix=hte-remote%2F");
     }
 
     #[test]

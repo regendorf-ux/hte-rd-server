@@ -112,7 +112,7 @@ async fn harness_with(o: Opts) -> H {
     std::env::set_var("BCRYPT_ROUNDS", "4");
     std::env::set_var("HTE_SIGNIN_DOMAIN", "example.invalid");
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let clock = Arc::new(AtomicI64::new(T0));
     let (ck1, ck2) = (clock.clone(), clock.clone());
     let idp_l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -153,14 +153,14 @@ fn spawn_hbbs_env(
     cmd.current_dir(dir)
         .args(["-p", &port.to_string(), "-k", "_"])
         .env("TEST_HBBS", "no")
-        .env_remove("CORTENDESK_CONSOLE_URL")
-        .env_remove("CORTENDESK_SERVER_SECRET")
+        .env_remove("HTE_REMOTE_CONSOLE_URL") // HTE: renamed
+        .env_remove("HTE_REMOTE_SERVER_SECRET") // HTE: renamed
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     if let Some(url) = console {
-        cmd.env("CORTENDESK_CONSOLE_URL", url)
-            .env("CORTENDESK_SERVER_SECRET", SECRET)
-            .env("CORTENDESK_POLICY_INTERVAL", "1");
+        cmd.env("HTE_REMOTE_CONSOLE_URL", url) // HTE: renamed
+            .env("HTE_REMOTE_SERVER_SECRET", SECRET) // HTE: renamed
+            .env("HTE_REMOTE_POLICY_INTERVAL", "1"); // HTE: renamed
     }
     let mut child = cmd.spawn().expect("hbbs starts");
     let stdout = child.stdout.take().expect("stdout piped");

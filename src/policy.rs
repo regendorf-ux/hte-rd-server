@@ -8,7 +8,7 @@
 //! The console decides which devices may use this server. hbbs pulls that
 //! decision as a snapshot every few seconds and enforces it from memory, so no
 //! signalling request waits on HTTP. Nothing here runs unless both
-//! `HTE_REMOTE_CONSOLE_URL` and `HTE_REMOTE_SERVER_SECRET` are set (the old `CORTENDESK_*` names are read as a fallback).
+//! `HTE_REMOTE_CONSOLE_URL` and `HTE_REMOTE_SERVER_SECRET` are set (HTE: the upstream `CORTENDESK_*` names are not read).
 //!
 //! Who is asking: a punch hole or relay request names only the target. The
 //! initiator is identified, in order, by a console-signed web client ticket in
@@ -364,16 +364,9 @@ fn save_cache(body: &str) {
 }
 
 /// Start the console link if it is configured. Call from inside the runtime.
-/// HTE Remote's name (`HTE_REMOTE_<X>`) first; the old `CORTENDESK_<X>` when the new one is unset or empty, with a warning.
+/// HTE Remote's name (`HTE_REMOTE_<X>`). HTE: the upstream names are not read (dropped in HTE Remote 2.5.0).
 fn setting(rest: &str) -> Option<String> {
-    let new = format!("HTE_REMOTE_{rest}");
-    if let Some(v) = crate::common::get_arg_opt(&new).filter(|v| !v.trim().is_empty()) {
-        return Some(v);
-    }
-    let old = format!("CORTENDESK_{rest}");
-    let v = crate::common::get_arg_opt(&old).filter(|v| !v.trim().is_empty())?;
-    log::warn!("environment: {old} is the old name of {new}; it is read for now, rename it");
-    Some(v)
+    crate::common::get_arg_opt(&format!("HTE_REMOTE_{rest}")).filter(|v| !v.trim().is_empty())
 }
 
 pub fn start() {

@@ -1,12 +1,13 @@
 //! Phase 6: local backups, ported from `App\Services\Backups\BackupService` (1.15.0-hte.1) and
-//! `cortendesk:backup` / `cortendesk:restore`. Not ported: the off-site copies (FTP, S3: `syncRemote`, `FtpTarget`,
+//! the previous console's backup and restore commands. Not ported: the off-site copies (FTP, S3: `syncRemote`, `FtpTarget`,
 //! `S3Target`; ported later), the upload/download routes of Settings -> Backups (UI, a later phase), Apprise.
 //!
-//! The archive is the previous console's, byte layout and all, so one made by the previous console restores here and one made here restores in the previous console:
+//! The archive is the previous console's, byte layout and all, so one made by the previous console restores here. Since 2.5.0 the manifest says
+//! `"app": "hte-remote"`; a restore accepts that and the previous console's `"app": "cortendesk"` (archives made before 2.5.0, `APP_ACCEPTED`).
 //!
 //! ```text
 //!   hte-remote-backup-YYYYMMDD-HHMMSS[-tag].tar      plain tar (tarfile.rs), no directory entries
-//!     manifest.json                  {"format":1,"app":"cortendesk","app_version","created_at","trigger","app_url",
+//!     manifest.json                  {"format":1,"app":"hte-remote","app_version","created_at","trigger","app_url",
 //!                                     "db_driver":"sqlite","tables":{name:rows},"files":[...]}  (pretty, 4 spaces)
 //!     db/<table>.ndjson.gz           one JSON object per row, columns in table order
 //!     files/app_key                  the Laravel APP_KEY as the container has it
@@ -41,8 +42,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const FORMAT: i64 = 1;
-/// New archives (phase 9). The content is unchanged (the previous console's format, manifest `"app": "cortendesk"`), so an archive restores into the
-/// The previous console image too once renamed to `OLD_PREFIX...`; restore and the lists here accept both names.
+/// The manifest's `"app"` written since 2.5.0.
+pub const APP: &str = "hte-remote";
+/// What a restore accepts: ours, and the name archives made before 2.5.0 carry.
+pub const APP_ACCEPTED: [&str; 2] = [APP, "cortendesk"];
+/// New archives (phase 9). Archives named `OLD_PREFIX...` (made before phase 9) are still listed and restored.
 pub const PREFIX: &str = "hte-remote-backup-";
 pub const OLD_PREFIX: &str = "cortendesk-backup-";
 /// Per-process or per-request state, not data: neither backed up nor touched on restore.
@@ -60,8 +64,9 @@ pub const ENCRYPTED_COLUMNS: [(&str, &[&str]); 4] = [
 pub const RUSTDESK_FILES: [&str; 3] = ["id_ed25519", "id_ed25519.pub", "db_v2.sqlite3"];
 pub const DEFAULT_KEEP: Keep = Keep { daily: 7, weekly: 8, monthly: 6 };
 pub const MAX_KEEP: i64 = 365;
-/// `Cache::lock('cortendesk:backup', 3600)`: shared with the previous console's Settings -> Backups, so a click there and a run here exclude each other.
-pub const LOCK_NAME: &str = "cortendesk:backup";
+/// The backup lock (3600 s): Settings -> Backups and the nightly run exclude each other. Named `cortendesk:backup` before 2.5.0; a lock of
+/// the old name left by the previous version just expires (the swap happens with the container stopped).
+pub const LOCK_NAME: &str = "hte-remote:backup";
 const LOCK_SECONDS: i64 = 3600;
 /// `readRows`: longest line accepted.
 const MAX_LINE: usize = 16 * 1024 * 1024;
@@ -496,7 +501,7 @@ pub fn create(env: &Env, trigger: &str, now: i64) -> Result<Created, String> {
     let files = collect_files(env, &pkg.join("files"))?;
     let manifest = serde_json::json!({
         "format": FORMAT,
-        "app": "cortendesk",
+        "app": APP,
         "app_version": env.app_version,
         "created_at": iso(now),
         "trigger": trigger,
@@ -581,7 +586,7 @@ pub fn read_manifest(path: &Path) -> Result<serde_json::Value, String> {
     let not_ours = || "That file is not an HTE Remote backup.".to_string();
     let bytes = tarfile::read_entry(path, "manifest.json", 8 << 20).ok().flatten().ok_or_else(not_ours)?;
     let m: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| not_ours())?;
-    if m.get("app").and_then(|v| v.as_str()) != Some("cortendesk") {
+    if !m.get("app").and_then(|v| v.as_str()).map_or(false, |a| APP_ACCEPTED.contains(&a)) {
         return Err(not_ours());
     }
     let format = m.get("format").map(|v| match v {

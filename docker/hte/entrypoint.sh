@@ -25,32 +25,31 @@ if _is_uint "$FD_LIMIT" && [ "$FD_LIMIT" -lt 4096 ]; then
 fi
 
 # --- who we are and where the data is ---------------------------------------
-[ "$(id -u)" != 0 ] || die "refusing to run as root: the files would not be readable by the CortenDesk image's uid 82 on a rollback. Run with user: \"82:82\"."
+[ "$(id -u)" != 0 ] || die "refusing to run as root: the files would not be readable by uid 82 on a rollback to an earlier image. Run with user: \"82:82\"."
 RD_DIR=/data/rustdesk
 [ -d /data ] && [ -w /data ] || die "/data is missing or not writable by uid $(id -u) (the data directory must belong to 82:82)."
-[ -f /data/cortendesk.sqlite ] || die "/data/cortendesk.sqlite does not exist. This image does not set up a new console (the tables came from the CortenDesk image): mount the data of the CortenDesk stack, or restore a backup (README: "Upgrading from the CortenDesk image")."
+# The console's database: HTE_CONSOLE_DATABASE (the image sets /data/hte-remote.sqlite; before 2.5.0 the file was /data/cortendesk.sqlite).
+export HTE_CONSOLE_DATABASE="${HTE_CONSOLE_DATABASE:-/data/hte-remote.sqlite}"
+if [ ! -f "$HTE_CONSOLE_DATABASE" ]; then
+    for _was in /data/cortendesk.sqlite; do
+        [ "$_was" != "$HTE_CONSOLE_DATABASE" ] && [ -f "$_was" ] && die "$HTE_CONSOLE_DATABASE does not exist, but $_was does: that is the database under its name before 2.5.0. Rename it (together with its -wal and -shm files, with the container stopped) or set HTE_CONSOLE_DATABASE=$_was."
+    done
+    die "$HTE_CONSOLE_DATABASE does not exist. This image does not set up a new console (the tables came from the console it replaced): mount the existing data directory, or restore a backup (README)."
+fi
 if [ -z "${APP_KEY:-}" ] && [ ! -s /data/.app_key ]; then
-    die "no APP_KEY and no /data/.app_key: the console cannot read its encrypted settings. Mount the data of the CortenDesk stack."
+    die "no APP_KEY and no /data/.app_key: the console cannot read its encrypted settings. Mount the existing data directory."
 fi
 mkdir -p "$RD_DIR" /data/backups
 [ -w "$RD_DIR" ] || die "$RD_DIR is not writable by uid $(id -u) (it must belong to 82:82)."
 
 # --- the environment's names --------------------------------------------------
-# HTE Remote's settings are HTE_REMOTE_<X>. The CortenDesk image's names, CORTENDESK_<X>, are still read when the new one is unset or empty
-# (an .env from before the rename), with a warning per old name; the old name is then removed from the environment, so hbbs, hbbr
-# and hte-console see only the new one. (`docker exec ... hte-console` does not go through here: hte-console has the same fallback.)
-for _old in $(env | sed -n 's/^\(CORTENDESK_[A-Za-z0-9_]*\)=.*/\1/p'); do
-    _new="HTE_REMOTE_${_old#CORTENDESK_}"
-    eval "_nv=\${$_new:-}; _ov=\${$_old:-}"
-    if [ -z "$_nv" ] && [ -n "$_ov" ]; then
-        export "$_new=$_ov"
-        log "WARNING: $_old is the old name of $_new; it is read for now, rename it in .env"
-    elif [ -n "$_ov" ]; then
-        log "WARNING: $_old is ignored: $_new is set (remove the old name from .env)"
-    fi
-    unset "$_old"
-done
-unset _old _new _nv _ov
+# HTE Remote's settings are HTE_REMOTE_<X>. Until 2.5.0 the names of the image it grew out of were read as a fallback; they are not
+# any more. Say so if one is still set, so a forgotten .env line does not fail silently.
+_old_names="$(env | sed -n 's/^\(CORTENDESK_[A-Za-z0-9_]*\)=.*/\1/p' | tr '\n' ' ')"
+if [ -n "$_old_names" ]; then
+    log "WARNING: these settings are no longer read (since 2.5.0): ${_old_names}- rename each to HTE_REMOTE_<the rest> in .env"
+fi
+unset _old_names
 
 # --- the reverse proxy in front of the WebSocket ports -------------------------
 # hbbs and hbbr (1.3.0) believe X-Forwarded-For on /ws/id and /ws/relay only from a proxy listed in TRUSTED_PROXIES (comma-separated
@@ -61,7 +60,7 @@ if [ -z "${TRUSTED_PROXIES:-}" ]; then
 fi
 
 # --- log levels --------------------------------------------------------------
-# HTE_REMOTE_LOG_LEVEL (CORTENDESK_LOG_LEVEL in the CortenDesk image, its one knob) sets hbbs and hbbr; the console has its own, HTE_CONSOLE_LOG, because the
+# HTE_REMOTE_LOG_LEVEL sets hbbs and hbbr; the console has its own, HTE_CONSOLE_LOG, because the
 # checklists read its info lines (sign-ins, jobs) while hbbs may run at warn. hbbs and hbbr only know off, error,
 # warn, info, debug and trace, and an unknown word silences them, so map onto those.
 _rl=info
@@ -107,7 +106,7 @@ if [ ! -f "$RD_DIR/id_ed25519" ]; then
 fi
 
 # The link between hbbs and the console: hbbs pulls the device policy with this secret and the console signs web client
-# tickets with it. /data/.server_secret is the CortenDesk image's file; kept, never rewritten when it exists.
+# tickets with it. /data/.server_secret is kept, never rewritten when it exists.
 if [ -z "${HTE_REMOTE_SERVER_SECRET:-}" ]; then
     if [ ! -s /data/.server_secret ]; then
         od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > /data/.server_secret
@@ -121,22 +120,30 @@ export HTE_REMOTE_SERVER_SECRET
 export HTE_REMOTE_CONSOLE_URL="${HTE_REMOTE_CONSOLE_URL:-http://127.0.0.1:8080}"
 
 # --- what clients are told ----------------------------------------------------
-# The public address clients use to reach this host; the relay address hbbs hands out derives from it unless set.
-_public_host() {
-    _h="${APP_URL:-}"; _h="${_h#*://}"; _h="${_h%%/*}"
+# The ID server clients are told about (Settings > Client Setup, the web client's config): HTE_CONSOLE_ID_SERVER, else
+# HTE_REMOTE_ID_SERVER, else the host of APP_URL on 21116. The relay hbbs hands out is the same host on 21117 unless
+# HTE_REMOTE_RELAY_SERVER says otherwise, so the native ports can live on a name of their own (DNS only) while APP_URL, the console
+# and the web client sit behind a proxy that carries only HTTPS.
+_host_of() { # host[:port], [v6]:port or a URL -> the host
+    _h="$1"; _h="${_h#*://}"; _h="${_h%%/*}"
     case "$_h" in
         \[*\]*) echo "${_h%%\]*}]" ;;
+        *:*:*)  echo "$_h" ;;
         *)      echo "${_h%%:*}" ;;
     esac
 }
-HOST="$(_public_host)"
+HOST="$(_host_of "${APP_URL:-}")"
 case "$HOST" in
     localhost|127.0.0.1|"") die "APP_URL has no public hostname, so clients would be told the relay is at '${HOST:-?}:21117' and every session that needs it would hang. Set APP_URL to the address clients reach." ;;
 esac
-export HTE_REMOTE_ID_SERVER="${HTE_REMOTE_ID_SERVER:-$HOST:21116}"
-export HTE_REMOTE_RELAY_SERVER="${HTE_REMOTE_RELAY_SERVER:-$HOST:21117}"
-export RUSTDESK_RELAY_ADVERTISED="$HTE_REMOTE_RELAY_SERVER"
+export HTE_REMOTE_ID_SERVER="${HTE_REMOTE_ID_SERVER:-${HTE_CONSOLE_ID_SERVER:-$HOST:21116}}"
 export HTE_CONSOLE_ID_SERVER="${HTE_CONSOLE_ID_SERVER:-$HTE_REMOTE_ID_SERVER}"
+_ID_HOST="$(_host_of "$HTE_CONSOLE_ID_SERVER")"
+case "$_ID_HOST" in
+    localhost|127.0.0.1|"") die "the ID server clients are told about ('$HTE_CONSOLE_ID_SERVER') has no public hostname. Set HTE_CONSOLE_ID_SERVER to the name clients reach the ID server on." ;;
+esac
+export HTE_REMOTE_RELAY_SERVER="${HTE_REMOTE_RELAY_SERVER:-$_ID_HOST:21117}"
+export RUSTDESK_RELAY_ADVERTISED="$HTE_REMOTE_RELAY_SERVER"
 export HTE_CONSOLE_PUBLIC_KEY="${HTE_CONSOLE_PUBLIC_KEY:-$(cat "$RD_DIR/id_ed25519.pub")}"
 export HTE_CONSOLE_PUBLIC_URL="${HTE_CONSOLE_PUBLIC_URL:-$APP_URL}"
 
@@ -145,6 +152,6 @@ export HTE_CONSOLE_PUBLIC_URL="${HTE_CONSOLE_PUBLIC_URL:-$APP_URL}"
 # check stops the container here, with the reason in the log, rather than serving from a schema we do not know.
 hte-console migrate || die "the database check failed (above). Nothing was changed."
 
-log "ready: console on :8080 (sign-in $( [ "${HTE_CONSOLE_SIGNIN:-}" = 1 ] && echo on || echo OFF )), ID server on :21116, relay on :21117, ws on :21118/:21119; relay advertised as $RUSTDESK_RELAY_ADVERTISED"
+log "ready: console on :8080 (sign-in $( [ "${HTE_CONSOLE_SIGNIN:-}" = 1 ] && echo on || echo OFF )), ID server on :21116, relay on :21117, ws on :21118/:21119; clients told ID server $HTE_CONSOLE_ID_SERVER, relay $RUSTDESK_RELAY_ADVERTISED; database $HTE_CONSOLE_DATABASE"
 log "$(hte-console version), hbbs/hbbr log level '$HBBS_RUST_LOG', $FD_LIMIT open files"
 exec supervisord -c /etc/supervisord.conf

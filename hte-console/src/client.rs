@@ -1077,7 +1077,7 @@ impl Cx<'_> {
 
     // ------------------------------------------------------------------------------------------- server-config ---
 
-    /// `Setting::server($name)`: the saved setting, else the environment's value (as `config('cortendesk.*')` has it).
+    /// `Setting::server($name)`: the saved setting, else the environment's value (as the previous console's config has it).
     fn server_value(&self, name: &str, env: &[&str]) -> Result<String, Fault> {
         let saved = db::setting(self.c, name, "")?;
         let saved = String::from_utf8_lossy(php::trim(&saved)).into_owned();

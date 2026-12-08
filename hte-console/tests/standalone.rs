@@ -31,7 +31,7 @@ fn live_db(path: &std::path::Path) {
 async fn harness() -> H {
     sodiumoxide::init().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     live_db(&db_path);
     let conn = hte_console::sqlite::open(&db_path, std::time::Duration::from_secs(5), true).unwrap();
     let report = hte_console::migrate::run(&conn).unwrap();

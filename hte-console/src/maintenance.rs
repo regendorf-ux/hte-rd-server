@@ -1,7 +1,7 @@
 //! Phase 9: what the CortenDesk container's scheduler still did that no earlier phase took over, and the small commands the
 //! all-in-one image's scripts need (`status`, `release-locks`).
 //!
-//! `cortendesk:check-device-notifications` (every minute) does two things. With Apprise off (it is off at HTE; the
+//! The previous console's check-device-notifications (every minute) does two things. With Apprise off (it is off at HTE; the
 //! deploy refuses when it is on) the second, sending and retrying notifications, has nothing to do. The first is
 //! `DevicePresenceSnooze::pruneForSweep()`: expired snoozes are deleted, and so are week-old ones whose device or group
 //! is gone. That is `prune_snoozes` below, run once a minute when `HTE_CONSOLE_SNOOZE_PRUNE=1`. It takes no scheduler
@@ -50,7 +50,7 @@ pub fn start(n: Arc<Native>) {
             .await;
         }
     });
-    tracing::info!("presence snoozes are pruned here once a minute (what cortendesk:check-device-notifications did with Apprise off)");
+    tracing::info!("presence snoozes are pruned here once a minute (what the previous console's check-device-notifications did with Apprise off)");
 }
 
 /// Give back every scheduler lock a hte-console left in the previous console's `cache_locks` (a service that was killed, a `sweep`).
@@ -60,9 +60,42 @@ pub fn release_locks(c: &Connection, cache_prefix: &str) -> Result<usize, String
     // the scheduler's task locks, and the backup lock Settings -> Backups and the nightly run share
     c.execute(
         r#"delete from "cache_locks" where ("key" like ? escape '\' or "key" = ?) and ("owner" like 'hte-console-svc-%' or "owner" like 'hte-console-cli-%')"#,
-        params![like, format!("{cache_prefix}cortendesk:backup")],
+        params![like, format!("{cache_prefix}{}", crate::backup::LOCK_NAME)],
     )
     .map_err(|e| format!("cache_locks: {e}"))
+}
+
+/// `hte-console client-versions [<minimum>]`: the RustDesk version each approved device last reported, counted, and with a minimum the
+/// devices below it (or with no version), one per line, then `below=<n>`. For the DNS split: the ID server's name is built into the client,
+/// so the cut-over to a proxied console name waits until every device reports the build that knows the new name. Read-only.
+pub fn client_versions(c: &Connection, minimum: Option<&str>) -> Result<String, String> {
+    let rows: Vec<(String, String, String, String, String)> = c
+        .prepare(r#"select "rustdesk_id", coalesce("alias", ''), coalesce("hostname", ''), coalesce("version", ''), coalesce("last_online_at", '') from "devices" where "status" = 'active' and "deleted_at" is null order by "rustdesk_id""#)
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect())
+        .map_err(|e| format!("devices: {e}"))?;
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for r in &rows {
+        *counts.entry(if r.3.trim().is_empty() { "unknown".into() } else { r.3.trim().to_string() }).or_default() += 1;
+    }
+    let mut versions: Vec<(String, usize)> = counts.into_iter().collect();
+    versions.sort_by(|a, b| match (a.0.as_str(), b.0.as_str()) {
+        ("unknown", "unknown") => std::cmp::Ordering::Equal,
+        ("unknown", _) => std::cmp::Ordering::Greater,
+        (_, "unknown") => std::cmp::Ordering::Less,
+        (x, y) => crate::pages::version_compare(y, x).cmp(&0),
+    });
+    let mut out = vec![format!("devices={}", rows.len())];
+    out.extend(versions.iter().map(|(v, n)| format!("version {v}: {n}")));
+    if let Some(min) = minimum.map(str::trim).filter(|m| !m.is_empty()) {
+        let below: Vec<_> = rows.iter().filter(|r| r.3.trim().is_empty() || crate::pages::version_compare(r.3.trim(), min) < 0).collect();
+        out.push(format!("below {min}:"));
+        for (id, alias, host, version, seen) in &below {
+            let name = if alias.is_empty() { host.as_str() } else { alias.as_str() };
+            out.push(format!("  {id}  {name}  {}  last seen {}", if version.is_empty() { "unknown" } else { version.as_str() }, if seen.is_empty() { "never" } else { seen.as_str() }));
+        }
+        out.push(format!("below={}", below.len()));
+    }
+    Ok(out.join("\n"))
 }
 
 /// `hte-console status`: facts the deploy and rollback scripts read, one `name=value` per line, from a database opened
@@ -75,8 +108,6 @@ pub fn status(c: &Connection, cache_prefix: &str, now: i64) -> Result<String, St
         _ => String::new(),
     }).unwrap_or_else(|_| "?".into()) };
     let mut out = vec![format!("version={}", env!("CARGO_PKG_VERSION"))];
-    let old = crate::envvar::old_names_in_use();
-    out.push(format!("env_old_names={}", if old.is_empty() { "none".to_string() } else { old.join(",") }));
     out.push(format!("update_check={}", if crate::update_check::enabled() { crate::update_check::repo() } else { "off".into() }));
     let latest = crate::cache::Store { prefix: cache_prefix.to_string() }
         .get_raw(c, crate::update_check::CACHE_KEY, now)
@@ -166,13 +197,33 @@ mod tests {
     }
 
     #[test]
+    fn client_versions_count_and_list_the_ones_below() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            r#"create table devices (rustdesk_id text, alias text, hostname text, version text, last_online_at text, status text, deleted_at text);
+               insert into devices values ('1001', 'Front', 'FRONT-PC', '1.5.0', '2026-12-01 10:00:00', 'active', null),
+                 ('1002', null, 'BACK-PC', '1.5.3', '2026-12-02 10:00:00', 'active', null),
+                 ('1003', null, 'NEW-PC', '', null, 'active', null),
+                 ('1004', null, 'GONE-PC', '1.4.0', null, 'active', '2026-01-01 00:00:00'),
+                 ('1005', null, 'WAIT-PC', '1.4.0', null, 'pending', null),
+                 ('1006', null, 'LATER-PC', '1.10.0', '2026-12-03 10:00:00', 'active', null);"#,
+        )
+        .unwrap();
+        let s = client_versions(&c, None).unwrap();
+        assert_eq!(s, "devices=4\nversion 1.10.0: 1\nversion 1.5.3: 1\nversion 1.5.0: 1\nversion unknown: 1");
+        let s = client_versions(&c, Some("1.5.3")).unwrap();
+        assert!(s.contains("below 1.5.3:\n  1001  Front  1.5.0  last seen 2026-12-01 10:00:00\n  1003  NEW-PC  unknown  last seen never\nbelow=2"), "{s}");
+        assert!(client_versions(&c, Some("1.5.0")).unwrap().ends_with("below=1"), "an unknown version counts as below");
+    }
+
+    #[test]
     fn releases_only_our_locks() {
         let c = db();
         for (k, o) in [
             ("hte-remote-cache-framework/schedule-aa", "hte-console-svc-xyz"),
             ("hte-remote-cache-framework/schedule-bb", "hte-console-cli-xyz"),
             ("hte-remote-cache-framework/schedule-cc", "AbCdEfGhIjKlMnOp"),
-            ("hte-remote-cache-cortendesk:backup", "hte-console-svc-xyz"),
+            ("hte-remote-cache-hte-remote:backup", "hte-console-svc-xyz"),
         ] {
             c.execute("insert into cache_locks (key, owner, expiration) values (?, ?, 0)", params![k, o]).unwrap();
         }

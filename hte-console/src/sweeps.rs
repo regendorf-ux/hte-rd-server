@@ -2,8 +2,9 @@
 //!
 //!   hte:reach-sweep                      every 15 s   withoutOverlapping(1)    reach::sweep (alarm 103)
 //!   hte:passwords                        every minute withoutOverlapping(5)    passwords_sweep::sweep
-//!   cortendesk:close-stale-sessions      every 5 min  withoutOverlapping(30)   close_stale_sessions
-//!   cortendesk:diagnostics-heartbeat     every minute withoutOverlapping(10)   diagnostics_heartbeat
+//!   hte-remote:close-stale-sessions      every 5 min  withoutOverlapping(30)   close_stale_sessions
+//!   hte-remote:diagnostics-heartbeat     every minute withoutOverlapping(10)   diagnostics_heartbeat
+//!   (named `cortendesk:<name>` until 2.5.0; the names make the mutex keys, so the old keys simply expire)
 //!
 //! Which ones run here is `HTE_CONSOLE_SWEEPS` (`reach,passwords,stale,diagnostics` or `all`; none by default, so an
 //! upgrade alone changes nothing). Before each run hte-console takes the lock the previous console's scheduler takes for that task
@@ -51,8 +52,8 @@ impl Job {
         match self {
             Job::Reach => "hte:reach-sweep",
             Job::Passwords => "hte:passwords",
-            Job::Stale => "cortendesk:close-stale-sessions",
-            Job::Diagnostics => "cortendesk:diagnostics-heartbeat",
+            Job::Stale => "hte-remote:close-stale-sessions",
+            Job::Diagnostics => "hte-remote:diagnostics-heartbeat",
         }
     }
     /// The schedule's cron expression (`everyFifteenSeconds` is `* * * * *` repeated within the minute).
@@ -122,7 +123,7 @@ pub fn close_stale_sessions(c: &Connection, now: i64) -> Result<usize, Fault> {
     Ok(n)
 }
 
-/// `DiagnosticsHeartbeat`: `Cache::forever('cortendesk:diagnostics:scheduler-heartbeat', now()->toIso8601String())`.
+/// `DiagnosticsHeartbeat`: `Cache::forever(SCHEDULER_HEARTBEAT_KEY, now()->toIso8601String())`.
 pub fn diagnostics_heartbeat(c: &Connection, store: &Store, now: i64) -> Result<(), Fault> {
     let at = chrono::DateTime::from_timestamp(now, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()).unwrap_or_default();
     store.forever(c, cache::SCHEDULER_HEARTBEAT_KEY, &Val::str(&at), now)

@@ -1,18 +1,19 @@
 //! Phase 6: the daily scheduler entries hte-console takes over from the previous console's `routes/console` (1.15.0-hte.1), the
 //! commands behind them, and the command line (`backup`, `restore`, `prune-logs`, `prune-invitations`, `backups`).
 //!
-//!   cortendesk:backup --scheduled        dailyAt 03:30  withoutOverlapping(30)   backup_scheduled
-//!   cortendesk:prune-logs                dailyAt 04:10  (no mutex)               prune::prune_logs
-//!   cortendesk:prune-invitations         dailyAt 04:20  (no mutex)               prune::prune_invitations
+//!   hte-remote:backup --scheduled        dailyAt 03:30  withoutOverlapping(30)   backup_scheduled
+//!   hte-remote:prune-logs                dailyAt 04:10  (no mutex)               prune::prune_logs
+//!   hte-remote:prune-invitations         dailyAt 04:20  (no mutex)               prune::prune_invitations
 //!
-//! Left to the previous console, on purpose: `cortendesk:check-device-notifications` (Apprise, off at HTE; deploy stops if it is on).
+//! (The names were the previous console's, `cortendesk:<name>`, until 2.5.0; they make the mutex keys, so the old keys simply expire.)
+//! Left to the previous console, on purpose: its check-device-notifications (Apprise, off at HTE; deploy stops if it is on).
 //! Phase 3 already took reach, passwords, stale sessions and the diagnostics heartbeat.
 //!
 //! Which entries run here is `HTE_CONSOLE_JOBS` (`backup,prune-logs,prune-invitations` or `all`; none by default, so
 //! an upgrade alone changes nothing). Double running is avoided per entry:
 //! - **backup** has a previous-console mutex, so phase 3's trick applies: this service holds the previous console's lock for that entry (refreshed
 //!   every tick, 30 minutes' expiry) and the previous console's `schedule:run` skips it. Two more guards behind that: the run itself
-//!   takes the previous console's `cortendesk:backup` cache lock (Settings -> Backups' "Back up now" uses it too) and `--scheduled`
+//!   takes the backup cache lock (`backup::LOCK_NAME`) (Settings -> Backups' "Back up now" uses it too) and `--scheduled`
 //!   runs once per calendar day (`backup_last_scheduled_at`), which both sides read and write.
 //! - **prune-logs** and **prune-invitations** have no mutex in the previous console, so nothing can be held. The deploy removes the two
 //!   entries from the CortenDesk container's schedule (a read-only bind mount of `routes/console` without them) and
@@ -53,9 +54,9 @@ impl Job {
     /// The command as `Schedule::command(...)` was given it.
     pub fn command(self) -> &'static str {
         match self {
-            Job::Backup => "cortendesk:backup --scheduled",
-            Job::PruneLogs => "cortendesk:prune-logs",
-            Job::PruneInvitations => "cortendesk:prune-invitations",
+            Job::Backup => "hte-remote:backup --scheduled",
+            Job::PruneLogs => "hte-remote:prune-logs",
+            Job::PruneInvitations => "hte-remote:prune-invitations",
         }
     }
     /// `dailyAt('H:M')`
@@ -100,7 +101,7 @@ pub fn from_env() -> Result<Vec<Job>, String> {
 /// What the commands need, read as the CortenDesk image gets it. Returns the backup `Env` and the retention default.
 pub struct Setup {
     pub env: Env,
-    /// `config('cortendesk.log_retention_days')` as a string (`HTE_REMOTE_LOG_RETENTION_DAYS`, else 365)
+    /// the configured log retention as a string (`HTE_REMOTE_LOG_RETENTION_DAYS`, else 365)
     pub retention_default: String,
 }
 
@@ -177,7 +178,7 @@ pub struct Outcome {
     pub lines: Vec<String>,
 }
 
-/// `cortendesk:backup [--scheduled] [--no-copy]`
+/// `hte-console backup [--scheduled] [--no-copy]`
 pub fn backup_command(env: &Env, scheduled: bool, now: i64) -> Result<Outcome, String> {
     backup_command_with(env, scheduled, false, now)
 }

@@ -1,6 +1,7 @@
 //! HTE Remote's name (phase 9, 2.0.0). Fails on anything that brings the old name back: "CortenDesk" on a page, in a template or in a
-//! string a person reads; a `CORTENDESK_*` setting read directly; `std::env::var` in the library (it must go through `envvar::var`, which
-//! reads `HTE_REMOTE_<X>` first and the old name as a fallback). Run after every merge of a branch written before the rename.
+//! string a person reads; a `CORTENDESK_*` setting read at all; `std::env::var` in the library (it must go through `envvar::var`);
+//! since 2.5.0 also the lower-case name in HTE's own code, image and keys (it may only name old data that is still read).
+//! Run after every merge of a branch written before the rename.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,7 +105,7 @@ fn settings_go_through_envvar() {
                 bad.push(format!("{at}   <- use crate::envvar::var"));
             }
             if line.contains("CORTENDESK_") && !is_comment(line) {
-                bad.push(format!("{at}   <- the setting is HTE_REMOTE_<X> (envvar::var falls back to the old name)"));
+                bad.push(format!("{at}   <- the setting is HTE_REMOTE_<X> (the old names are not read since 2.5.0)"));
             }
         }
     }
@@ -313,7 +314,60 @@ fn no_previous_console_runtime_in_the_repository() {
 #[test]
 fn new_archives_have_the_new_name() {
     assert_eq!(hte_console::backup::PREFIX, "hte-remote-backup-");
+    assert_eq!(hte_console::backup::APP, "hte-remote");
+    assert!(hte_console::backup::APP_ACCEPTED.contains(&"cortendesk"), "archives made before 2.5.0 stay restorable");
     assert!(hte_console::backup::is_backup_name("cortendesk-backup-20261024-033000.tar"), "old archives stay restorable");
+    assert!(hte_console::backup::LOCK_NAME.starts_with("hte-remote:"));
+    assert!(hte_console::cache::PULL_KEY.starts_with("hte-remote:") && hte_console::cache::SCHEDULER_HEARTBEAT_KEY.starts_with("hte-remote:"));
+}
+
+/// 2.5.0: the lower-case name is gone from HTE's own code, the image and every key it writes. What may still say it: comments (history,
+/// credits), unit tests, and the few places that read old data (archives and their manifests from before 2.5.0, the old database name the
+/// entrypoint points at, an old ID server user agent).
+#[test]
+fn no_lower_case_old_name_in_hte_s_code() {
+    let repo = root().join("..");
+    let mut list = vec![];
+    files(&root().join("src"), &["rs"], &mut list);
+    files(&root().join("templates"), &["html", "txt", "js"], &mut list);
+    files(&root().join("assets/js"), &["js"], &mut list);
+    for f in ["docker/hte/entrypoint.sh", "docker/hte/supervisord.conf", "Dockerfile.hte"] {
+        list.push(repo.join(f));
+    }
+    // (file, text on the line): reading old data, or a credit link
+    let allowed: [(&str, &str); 8] = [
+        ("backup.rs", "pub const APP_ACCEPTED"),
+        ("backup.rs", "pub const OLD_PREFIX: &str = \"cortendesk-backup-\""),
+        ("backup.rs", "(?:hte-remote|cortendesk)-backup-"),
+        ("settings.rs", ".replace(\"cortendesk-server/\", \"\")"),
+        ("entrypoint.sh", "for _was in /data/cortendesk.sqlite"),
+        ("entrypoint.sh", "CORTENDESK_[A-Za-z0-9_]*"),
+        ("sidebar.html", "github.com/marcpope/cortendesk"),
+        ("index.html", "github.com/marcpope/cortendesk"),
+    ];
+    let mut bad = vec![];
+    for f in &list {
+        let name = f.file_name().unwrap().to_str().unwrap().to_string();
+        let text = fs::read_to_string(f).unwrap();
+        let rs = name.ends_with(".rs");
+        for (n, line) in text.lines().enumerate() {
+            if rs && line.starts_with("#[cfg(test)]") {
+                break; // unit tests may name the old strings they check against
+            }
+            let t = line.trim_start();
+            if is_comment(line) || t.starts_with('#') || t.starts_with(';') || t.starts_with("//!") {
+                continue;
+            }
+            if !line.contains("cortendesk") && !line.contains("CORTENDESK") {
+                continue;
+            }
+            if allowed.iter().any(|(file, text)| name == *file && line.contains(text)) {
+                continue;
+            }
+            bad.push(format!("{}:{}: {}", f.display(), n + 1, line.trim()));
+        }
+    }
+    assert!(bad.is_empty(), "the old name in HTE's code (say hte-remote; reading old data needs an entry in the allowed list):\n{}", bad.join("\n"));
 }
 
 /// The web terminal is xterm.js (MIT): the licence travels with the bundle and the credit is in NOTICE.

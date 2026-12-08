@@ -1,6 +1,6 @@
 //! Phase 6: the tar container of a backup archive, written and read by hand.
 //!
-//! The previous console builds `cortendesk-backup-*.tar` with `PharData` (plain tar, no compression, no directory entries, entry names
+//! The previous console builds its backup archives with `PharData` (plain tar, no compression, no directory entries, entry names
 //! like `db/users.ndjson.gz`). This module writes the same: ustar headers, regular files only, two zero blocks at the
 //! end; and reads what PharData or GNU tar writes (ustar and v7 headers, pax `path`/`size` records, GNU long names;
 //! directory entries and anything else are skipped). Reading is by name: the caller says which names it wants and

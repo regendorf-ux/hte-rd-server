@@ -130,9 +130,9 @@ fn spawn_hbbs(dir: &std::path::Path, port: i32, console: &str, webrtc: bool) -> 
         .args(["-p", &port.to_string(), "-k", "_"])
         .env("TEST_HBBS", "no")
         .env("TRUSTED_PROXIES", "127.0.0.1/32")
-        .env("CORTENDESK_CONSOLE_URL", console)
-        .env("CORTENDESK_SERVER_SECRET", SECRET)
-        .env("CORTENDESK_POLICY_INTERVAL", "1")
+        .env("HTE_REMOTE_CONSOLE_URL", console)
+        .env("HTE_REMOTE_SERVER_SECRET", SECRET)
+        .env("HTE_REMOTE_POLICY_INTERVAL", "1")
         .env_remove("HTE_REMOTE_WEBRTC")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

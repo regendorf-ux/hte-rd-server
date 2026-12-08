@@ -2,7 +2,7 @@
 //! download `GET /diagnostics/export`, and the health routes that share its checks (`GET /health/live`, `/health/ready`, `/up`).
 //!
 //! What each check reads now that hte-console does the work behind it:
-//! - Scheduler: the cache key `cortendesk:diagnostics:scheduler-heartbeat`, which hte-console's `diagnostics` sweep writes every
+//! - Scheduler: the cache key `cache::SCHEDULER_HEARTBEAT_KEY`, which hte-console's `diagnostics` sweep writes every
 //!   minute (`HTE_CONSOLE_SWEEPS`) holding the previous console's own lock, so a fresh heartbeat means hte-console's scheduler is alive.
 //! - ID server link: the pull marker hte-console's `/api/server/policy` leaves (`link.rs`), read as Settings reads it.
 //! - ID and relay server: a TCP connect with a one-second timeout, as `SocketTcpProbe`. Both probes run at the same time, so the

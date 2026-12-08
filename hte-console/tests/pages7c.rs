@@ -69,7 +69,7 @@ async fn harness() -> H {
     sodiumoxide::init().unwrap();
     std::env::set_var("BCRYPT_ROUNDS", "4");
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let crypt = Encrypter::from_app_key(APP_KEY).unwrap();
     let c = Connection::open(&db_path).unwrap();
     c.execute_batch(include_str!("schema_live.sql")).unwrap();
@@ -241,7 +241,7 @@ fn heartbeat(h: &H, secs: i64) {
     let at = chrono::DateTime::<chrono::Utc>::from_timestamp(NOW - secs, 0).unwrap().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
     let v = format!("s:{}:\"{at}\";", at.len());
     h.db()
-        .execute("insert or replace into cache (key, value, expiration) values ('laravel-cache-cortendesk:diagnostics:scheduler-heartbeat', ?, ?)", rusqlite::params![v, NOW + 315_360_000])
+        .execute("insert or replace into cache (key, value, expiration) values ('laravel-cache-hte-remote:diagnostics:scheduler-heartbeat', ?, ?)", rusqlite::params![v, NOW + 315_360_000])
         .unwrap();
 }
 

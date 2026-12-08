@@ -62,7 +62,7 @@ async fn harness() -> H {
     capture_logs();
     sodiumoxide::init().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let crypt = Encrypter::from_app_key(APP_KEY).unwrap();
     let c = Connection::open(&db_path).unwrap();
     c.execute_batch(include_str!("schema.sql")).unwrap();

@@ -137,7 +137,7 @@ mod tests {
         let c = Connection::open(&p).unwrap();
         c.execute_batch(
             r#"create table "cache" ("key" varchar primary key, "value" text, "expiration" integer);
-             insert into cache values ('p-cortendesk:server-link:last-pull', 'a:2:{s:2:"at";s:25:"2026-10-24T20:39:00+00:00";s:5:"agent";s:1:"x";}', 2000000000);
+             insert into cache values ('p-hte-remote:server-link:last-pull', 'a:2:{s:2:"at";s:25:"2026-10-24T20:39:00+00:00";s:5:"agent";s:1:"x";}', 2000000000);
              insert into cache values ('p-server-link0123', 'i:1;', 2000000000);"#,
         )
         .unwrap();

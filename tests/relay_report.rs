@@ -88,8 +88,8 @@ async fn spawn_hbbr(dir: &std::path::Path, console: &str) -> Hbbr {
         .args(["-p", &PORT.to_string()])
         .env_remove("KEY")
         .env_remove("PORT")
-        .env("CORTENDESK_CONSOLE_URL", console)
-        .env("CORTENDESK_SERVER_SECRET", SECRET)
+        .env("HTE_REMOTE_CONSOLE_URL", console) // HTE: renamed
+        .env("HTE_REMOTE_SERVER_SECRET", SECRET) // HTE: renamed
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

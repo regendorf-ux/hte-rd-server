@@ -144,7 +144,7 @@ async fn harness() -> H {
     sodiumoxide::init().unwrap();
     std::env::set_var("BCRYPT_ROUNDS", "4");
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let clock = Arc::new(AtomicI64::new(T0));
     let ck = clock.clone();
     let relay = relay();

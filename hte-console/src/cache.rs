@@ -3,7 +3,7 @@
 //!
 //! Two things in the previous console live in the cache and have to keep working once hte-console does the work behind them:
 //! - the "ID server fetched the policy" marker (`ServerLink::recordPull`, read by Settings -> Server and Fleet
-//!   Diagnostics) and the scheduler's heartbeat (`cortendesk:diagnostics-heartbeat`, read by Fleet Diagnostics);
+//!   Diagnostics) and the scheduler's heartbeat (the `diagnostics` sweep, read by Fleet Diagnostics);
 //! - the scheduler's `withoutOverlapping` mutex. hte-console holds the very lock the previous console's `schedule:run` would take for
 //!   a task it has taken over, so the previous console's scheduler skips that task (exactly as it skips one still running) without a
 //!   change to the previous console. Should hte-console stop, the lock expires and the previous console runs the task again by itself.
@@ -19,10 +19,10 @@ use rusqlite::Connection;
 /// `DatabaseStore::forever`: ten years.
 pub const FOREVER_SECONDS: i64 = 315_360_000;
 
-/// `ServerLink::PULL_CACHE_KEY`
-pub const PULL_KEY: &str = "cortendesk:server-link:last-pull";
+/// `ServerLink::PULL_CACHE_KEY`. Before 2.5.0 the keys here began `cortendesk:`; rows of the old keys are left unread.
+pub const PULL_KEY: &str = "hte-remote:server-link:last-pull";
 /// `DiagnosticsHeartbeat` / `FleetDiagnostics`
-pub const SCHEDULER_HEARTBEAT_KEY: &str = "cortendesk:diagnostics:scheduler-heartbeat";
+pub const SCHEDULER_HEARTBEAT_KEY: &str = "hte-remote:diagnostics:scheduler-heartbeat";
 
 /// The previous console's `serialize()` for the values the console caches (strings, ints, booleans, null and arrays of those).
 pub fn serialize(v: &Val) -> Result<Vec<u8>, Fault> {
@@ -180,8 +180,8 @@ mod tests {
 
     #[test]
     fn serialize_like_php() {
-        let v = crate::php::assoc(vec![("at".to_string(), Val::str("2026-10-24T20:39:00+00:00")), ("agent".to_string(), Val::str("cortendesk-server/1.1.1"))]);
-        assert_eq!(serialize(&v).unwrap(), br#"a:2:{s:2:"at";s:25:"2026-10-24T20:39:00+00:00";s:5:"agent";s:23:"cortendesk-server/1.1.1";}"#.to_vec());
+        let v = crate::php::assoc(vec![("at".to_string(), Val::str("2026-10-24T20:39:00+00:00")), ("agent".to_string(), Val::str("hte-rd-server/1.5.1-hte"))]);
+        assert_eq!(serialize(&v).unwrap(), br#"a:2:{s:2:"at";s:25:"2026-10-24T20:39:00+00:00";s:5:"agent";s:23:"hte-rd-server/1.5.1-hte";}"#.to_vec());
         assert_eq!(serialize(&Val::str("é")).unwrap(), "s:2:\"é\";".as_bytes().to_vec(), "length in bytes");
         assert_eq!(serialize(&Val::Null).unwrap(), b"N;".to_vec());
     }

@@ -12,6 +12,7 @@
 //!   hte-console backup|backups|restore|prune-logs|prune-invitations   phase 6: see housekeeping.rs
 //!   hte-console sql-apply <sqlite> <sql>  phase 3, replay only: apply a scenario step to a throwaway database
 //!   hte-console version|migrate [--check]|status|release-locks|db-copy <dest>   phase 9: see migrate.rs and maintenance.rs
+//!   hte-console client-versions [<minimum>]   2.5.0: the RustDesk versions the devices report (maintenance.rs)
 
 use hte_console::config::Config;
 use hte_console::{api, fixture, link, proxy, replay, sanitise, seed, snapshot, sweeps};
@@ -73,6 +74,7 @@ async fn main() {
         }
         Some("migrate") => migrate_cmd(args.iter().any(|a| a == "--check")),
         Some("status") => status_cmd(),
+        Some("client-versions") => client_versions_cmd(args.get(1)),
         Some("release-locks") => release_locks_cmd(),
         Some("db-copy") => db_copy_cmd(args.get(1)),
         Some("schedule-locks") => schedule_locks(),
@@ -299,6 +301,22 @@ fn status_cmd() -> i32 {
         Ok(s) => {
             println!("{s}");
             0
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+/// `hte-console client-versions [<minimum>]`: maintenance::client_versions, on the database read-only. Exit 0; 3 when a minimum was
+/// given and a device is below it (for scripts).
+fn client_versions_cmd(minimum: Option<&String>) -> i32 {
+    let n = match native_config() {
+        Ok(n) => n,
+        Err(e) => return fail(&e),
+    };
+    match read_only(&n.database).and_then(|c| hte_console::maintenance::client_versions(&c, minimum.map(String::as_str))) {
+        Ok(s) => {
+            println!("{s}");
+            if s.lines().last().map_or(false, |l| l.starts_with("below=") && l != "below=0") { 3 } else { 0 }
         }
         Err(e) => fail(&e),
     }

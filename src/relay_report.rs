@@ -11,8 +11,8 @@
 //! the device's own record of the connection.
 //!
 //! Reports are queued and sent in batches every few seconds, so relaying never
-//! waits on HTTP. Nothing here runs unless both `CORTENDESK_CONSOLE_URL` and
-//! `CORTENDESK_SERVER_SECRET` are set.
+//! waits on HTTP. Nothing here runs unless both `HTE_REMOTE_CONSOLE_URL` and
+//! `HTE_REMOTE_SERVER_SECRET` are set (HTE: renamed from `CORTENDESK_*`).
 
 use hbb_common::{log, tokio};
 use serde_derive::Serialize;
@@ -62,16 +62,9 @@ fn now_secs() -> u64 {
         .unwrap_or_default()
 }
 
-/// HTE Remote's name (`HTE_REMOTE_<X>`) first; the old `CORTENDESK_<X>` when the new one is unset or empty (as in `policy.rs`).
+/// HTE Remote's name (`HTE_REMOTE_<X>`). HTE: the upstream names are not read (dropped in HTE Remote 2.5.0).
 fn setting(rest: &str) -> Option<String> { // HTE
-    let new = format!("HTE_REMOTE_{rest}");
-    if let Some(v) = crate::common::get_arg_opt(&new).filter(|v| !v.trim().is_empty()) {
-        return Some(v);
-    }
-    let old = format!("CORTENDESK_{rest}");
-    let v = crate::common::get_arg_opt(&old).filter(|v| !v.trim().is_empty())?;
-    log::warn!("environment: {old} is the old name of {new}; it is read for now, rename it");
-    Some(v)
+    crate::common::get_arg_opt(&format!("HTE_REMOTE_{rest}")).filter(|v| !v.trim().is_empty())
 }
 
 pub fn start() {
@@ -143,7 +136,7 @@ fn queue(session: Session) {
 async fn run(url: String, secret: String) {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent(format!("cortendesk-server/{}", crate::version::VERSION))
+        .user_agent(format!("hte-rd-server/{}", crate::version::VERSION)) // HTE: as the policy pull says
         .build()
     {
         Ok(c) => c,

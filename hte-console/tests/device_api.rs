@@ -49,7 +49,7 @@ async fn harness() -> H {
 async fn harness_with(trusted: &str) -> H {
     sodiumoxide::init().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let c = Connection::open(&db_path).unwrap();
     c.execute_batch(include_str!("schema.sql")).unwrap();
     c.execute_batch(hte_console::path::SCHEMA).unwrap(); // the own migration, as the service has run it

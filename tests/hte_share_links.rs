@@ -125,9 +125,9 @@ fn spawn_hbbs(dir: &std::path::Path, port: i32, console: &str) -> (Hbbs, String)
     cmd.current_dir(dir)
         .args(["-p", &port.to_string(), "-k", "_"])
         .env("TEST_HBBS", "no")
-        .env("CORTENDESK_CONSOLE_URL", console)
-        .env("CORTENDESK_SERVER_SECRET", SECRET)
-        .env("CORTENDESK_POLICY_INTERVAL", "1")
+        .env("HTE_REMOTE_CONSOLE_URL", console)
+        .env("HTE_REMOTE_SERVER_SECRET", SECRET)
+        .env("HTE_REMOTE_POLICY_INTERVAL", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = cmd.spawn().expect("hbbs starts");

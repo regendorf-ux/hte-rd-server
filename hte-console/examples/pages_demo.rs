@@ -24,7 +24,7 @@ async fn main() {
     std::env::set_var("BCRYPT_ROUNDS", "4");
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(8089);
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("cortendesk.sqlite");
+    let db = dir.path().join("hte-remote.sqlite");
     let now = chrono::Utc::now().timestamp();
     {
         let c = rusqlite::Connection::open(&db).unwrap();

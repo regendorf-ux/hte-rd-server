@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 
 /// What the link needs beyond the shared `Native`.
 pub struct Link {
-    /// `config('cortendesk.server_secret')`; empty = the link is off (404). Never logged.
+    /// the server link secret; empty = the link is off (404). Never logged.
     secret: String,
     pub store: Store,
     limiter: Mutex<Limiter>,
@@ -418,7 +418,7 @@ mod tests {
 
     #[test]
     fn agent_is_cut_at_80_characters() {
-        assert_eq!(agent_prefix("cortendesk-server/1.1.1"), "cortendesk-server/1.1.1");
+        assert_eq!(agent_prefix("hte-rd-server/1.5.1-hte.1"), "hte-rd-server/1.5.1-hte.1");
         assert_eq!(agent_prefix(&"é".repeat(100)).chars().count(), 80);
     }
 }

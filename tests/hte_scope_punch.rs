@@ -88,9 +88,9 @@ fn spawn_hbbs(dir: &std::path::Path, port: i32, console: &str, envs: &[(&str, &s
         .env_remove("ALWAYS_USE_RELAY")
         .env_remove("UDP_PUNCH")
         .env_remove("IPV6_PUNCH")
-        .env("CORTENDESK_CONSOLE_URL", console)
-        .env("CORTENDESK_SERVER_SECRET", SECRET)
-        .env("CORTENDESK_POLICY_INTERVAL", "1")
+        .env("HTE_REMOTE_CONSOLE_URL", console)
+        .env("HTE_REMOTE_SERVER_SECRET", SECRET)
+        .env("HTE_REMOTE_POLICY_INTERVAL", "1")
         .envs(envs.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

@@ -68,7 +68,7 @@ async fn harness() -> H {
 async fn harness_with(secret: &str) -> H {
     sodiumoxide::init().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cortendesk.sqlite");
+    let db_path = dir.path().join("hte-remote.sqlite");
     let c = Connection::open(&db_path).unwrap();
     c.execute_batch(include_str!("schema.sql")).unwrap();
     c.execute_batch(include_str!("schema_phase3.sql")).unwrap();
@@ -142,7 +142,7 @@ impl H {
         Resp { status, ct, headers, body: r.text().await.unwrap() }
     }
     async fn policy(&self) -> Resp {
-        self.send("GET", "/api/server/policy", Some(SECRET), &[("user-agent", "cortendesk-server/1.1.1-hte.2")], None).await
+        self.send("GET", "/api/server/policy", Some(SECRET), &[("user-agent", "hte-rd-server/1.5.1-hte.1")], None).await
     }
     async fn post(&self, path: &str, body: Value) -> Resp {
         self.send("POST", path, Some(SECRET), &[], Some(body)).await
@@ -572,10 +572,10 @@ async fn the_policy_is_etagged_and_every_pull_is_recorded() {
     // the pull, in Laravel's database cache as Cache::forever writes it
     let (value, exp): (String, i64) = h
         .db()
-        .query_row(&format!("select value, expiration from cache where key = '{PREFIX}cortendesk:server-link:last-pull'"), [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(&format!("select value, expiration from cache where key = '{PREFIX}hte-remote:server-link:last-pull'"), [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
     let at = chrono::DateTime::from_timestamp(h.now(), 0).unwrap().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
-    assert_eq!(value, format!(r#"a:2:{{s:2:"at";s:25:"{at}";s:5:"agent";s:29:"cortendesk-server/1.1.1-hte.2";}}"#));
+    assert_eq!(value, format!(r#"a:2:{{s:2:"at";s:25:"{at}";s:5:"agent";s:25:"hte-rd-server/1.5.1-hte.1";}}"#));
     assert_eq!(exp, h.now() + 315_360_000);
     // unchanged: 304, no body, no type; the pull is still recorded
     h.advance(5);
@@ -583,7 +583,7 @@ async fn the_policy_is_etagged_and_every_pull_is_recorded() {
     assert_eq!((r.status, r.body.as_str(), r.ct.as_str()), (304, "", ""));
     assert_eq!(r.header("etag"), etag);
     assert_eq!(r.header("x-ratelimit-remaining"), "598");
-    assert!(h.one::<String>(&format!("select value from cache where key = '{PREFIX}cortendesk:server-link:last-pull'")).ends_with(r#"s:5:"agent";s:1:"x";}"#));
+    assert!(h.one::<String>(&format!("select value from cache where key = '{PREFIX}hte-remote:server-link:last-pull'")).ends_with(r#"s:5:"agent";s:1:"x";}"#));
     // changed: the full policy and a new tag
     h.sql("update devices set can_initiate = 1 where rustdesk_id = '990003001'");
     let r = h.send("GET", "/api/server/policy", Some(SECRET), &[("if-none-match", &etag)], None).await;
@@ -749,7 +749,7 @@ async fn the_diagnostics_heartbeat_is_what_fleet_diagnostics_reads() {
     let h = harness().await;
     assert_eq!(h.sweep(&[Job::Diagnostics]), vec!["diagnostics: recorded"]);
     let (value, exp): (String, i64) =
-        h.db().query_row(&format!("select value, expiration from cache where key = '{PREFIX}cortendesk:diagnostics:scheduler-heartbeat'"), [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        h.db().query_row(&format!("select value, expiration from cache where key = '{PREFIX}hte-remote:diagnostics:scheduler-heartbeat'"), [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     let at = chrono::DateTime::from_timestamp(h.now(), 0).unwrap().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
     assert_eq!(value, format!(r#"s:25:"{at}";"#));
     assert_eq!(exp, h.now() + 315_360_000);
@@ -779,7 +779,7 @@ async fn synthetic_server_link_fixtures_replay_clean_against_the_native_service(
         h.one::<String>("select info from alarm_logs where typ = 102 order by id limit 1 offset 1"),
         r#"{"user":"nobody signed in","user_id":"","from":"990003999","from_name":"","to":"990003002","to_name":"host-5eed3002","ip":"198.18.3.10","reason":"not signed in"}"#
     );
-    assert!(h.one::<String>(&format!("select value from cache where key = '{PREFIX}cortendesk:server-link:last-pull'")).contains("cortendesk-server/1.1.1-hte.2"));
+    assert!(h.one::<String>(&format!("select value from cache where key = '{PREFIX}hte-remote:server-link:last-pull'")).contains("cortendesk-server/1.1.1-hte.2"), "the agent the recorded fixtures carry");
 }
 
 #[test]
@@ -856,7 +856,7 @@ async fn the_sweeps_scenario_ends_as_the_php_source_says() {
     assert_eq!(h.book_ids(930004), vec!["990003001"]);
     assert_eq!(h.book_ids(930003), Vec::<String>::new());
     assert_eq!(h.book_ids(930001), vec!["990003001", "990003002", "990003004"]);
-    assert_eq!(h.count(&format!("cache where key = '{PREFIX}cortendesk:diagnostics:scheduler-heartbeat'")), 1);
+    assert_eq!(h.count(&format!("cache where key = '{PREFIX}hte-remote:diagnostics:scheduler-heartbeat'")), 1);
     assert_eq!(h.count("cache_locks"), 0);
 }
 
@@ -867,8 +867,8 @@ fn schedule_lock_names_follow_laravels_mutex_names() {
     for (job, expr, cmd) in [
         (Job::Reach, "* * * * *", "hte:reach-sweep"),
         (Job::Passwords, "* * * * *", "hte:passwords"),
-        (Job::Stale, "*/5 * * * *", "cortendesk:close-stale-sessions"),
-        (Job::Diagnostics, "* * * * *", "cortendesk:diagnostics-heartbeat"),
+        (Job::Stale, "*/5 * * * *", "hte-remote:close-stale-sessions"),
+        (Job::Diagnostics, "* * * * *", "hte-remote:diagnostics-heartbeat"),
     ] {
         assert_eq!(job.mutex_name(), format!("framework/schedule-{}", hex::encode(sha1::Sha1::digest(format!("{expr}php artisan {cmd}").as_bytes()))));
         assert_eq!(job.command(), cmd);

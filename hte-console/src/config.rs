@@ -31,7 +31,7 @@ pub struct Config {
 /// Phase 1 settings (the device endpoints served natively).
 #[derive(Clone, Debug)]
 pub struct NativeConfig {
-    /// `HTE_CONSOLE_DATABASE`: the previous console's SQLite file (`/data/cortendesk.sqlite`), shared with the previous console.
+    /// `HTE_CONSOLE_DATABASE`: the console's SQLite file (the image's default `/data/hte-remote.sqlite`; before 2.5.0 the file had the previous console's name).
     pub database: PathBuf,
     /// `HTE_CONSOLE_APP_KEY_FILE` (default `/data/.app_key`), or `APP_KEY` when set, as the CortenDesk image reads it.
     /// Holds a secret: never logged.
