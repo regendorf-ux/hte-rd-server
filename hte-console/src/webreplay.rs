@@ -127,7 +127,7 @@ impl Browser {
 }
 
 /// The whole scenario on one console: (label, answer) in order.
-async fn scenario(base: &str) -> Result<Vec<(String, Obs)>, String> {
+async fn scenario(base: &str, totp_at: Option<i64>) -> Result<Vec<(String, Obs)>, String> {
     let mut out: Vec<(String, Obs)> = vec![];
     let mut b = Browser::new(base);
     out.push(("sign-in page".into(), b.obs("GET", "/login", None).await?));
@@ -156,7 +156,8 @@ async fn scenario(base: &str) -> Result<Vec<(String, Obs)>, String> {
     out.push(("two-factor: a wrong code".into(), f.obs("POST", "/login/2fa", Some(vec![("_token", t.clone()), ("code", "000000".into())])).await?));
     out.push(("two-factor: the page after".into(), f.obs("GET", "/login/2fa", None).await?));
     let key = crate::totp::base32_decode(crate::totp::REPLAY_SECRET.as_bytes()).unwrap_or_default();
-    let code = crate::totp::at(&key, chrono::Utc::now().timestamp() / crate::totp::PERIOD);
+    // the console checks the code against its own clock: the wall clock for a live console, or the time a test froze it at
+    let code = crate::totp::at(&key, totp_at.unwrap_or_else(|| chrono::Utc::now().timestamp()) / crate::totp::PERIOD);
     out.push(("two-factor: the right code".into(), f.obs("POST", "/login/2fa", Some(vec![("_token", t), ("code", code)])).await?));
     out.push(("two-factor: logout".into(), f.logout().await?));
     // the per-account throttle: five failures, then even the right password waits (alarm 100, one row)
@@ -204,10 +205,23 @@ async fn scenario(base: &str) -> Result<Vec<(String, Obs)>, String> {
     Ok(out)
 }
 
+/// How a replay runs. `totp_at`: the time both consoles' clocks stand at (a test that freezes them), for the TOTP code; None for live
+/// consoles (the wall clock). `mutate`: change one observation of the second console, to show the comparison catches a difference.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    pub totp_at: Option<i64>,
+    pub mutate: bool,
+}
+
+/// `hte-console web-signin-replay`: live consoles; `HTE_WEBREPLAY_MUTATE=1` sets `mutate`.
 pub async fn run(php: &str, rust: &str) -> Result<Report, String> {
-    let a = scenario(php).await?;
-    let mut b = scenario(rust).await?;
-    if crate::envvar::var("HTE_WEBREPLAY_MUTATE").map_or(false, |v| v == "1") {
+    run_with(php, rust, Options { totp_at: None, mutate: crate::envvar::var("HTE_WEBREPLAY_MUTATE").map_or(false, |v| v == "1") }).await
+}
+
+pub async fn run_with(php: &str, rust: &str, opts: Options) -> Result<Report, String> {
+    let a = scenario(php, opts.totp_at).await?;
+    let mut b = scenario(rust, opts.totp_at).await?;
+    if opts.mutate {
         if let Some((_, o)) = b.first_mut() {
             o.text.push("mutated".into());
         }

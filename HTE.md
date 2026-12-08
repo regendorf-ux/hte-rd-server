@@ -7,7 +7,7 @@ is licensed under the GNU AGPL-3.0. This file lists the modifications and their 
 upstream's own record stays in `CHANGES.md`, and the credits are in `NOTICE` and `hte-console/NOTICE`. Branch `hte` is upstream's
 release tag plus the commits described here; changes to upstream files are small hooks marked `// HTE`.
 
-## HTE Remote 2.5.0 (2026-12-08) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
+## HTE Remote 2.5.0 / 2.5.1 (2026-12-08; 2.5.1: a console test fix, the 2.5.0 tag has no image) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
 
 - `src/policy.rs`, `src/relay_report.rs` (HTE lines only): `HTE_REMOTE_<X>` is read, the upstream `CORTENDESK_<X>` names no longer
   (they were HTE's fallback since 2.0.0). Upstream's tests `tests/access_policy.rs` and `tests/relay_report.rs` set the HTE names (marked

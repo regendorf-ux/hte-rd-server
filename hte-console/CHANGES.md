@@ -2,6 +2,12 @@
 
 New HTE code (AGPL-3.0), not a change to upstream. The fork-level statement is `../HTE.md`.
 
+## 2.5.1 (2026-12-08): a test fix
+The CI run of the 2.5.0 tag failed in one test, so 2.5.0 has no image; 2.5.1 is the same programs. The web sign-in replay test froze both
+consoles' clocks but computed the two-factor code from the wall clock, and its second pair reused the time taken before the whole first
+replay: on a loaded runner the code fell outside the console's window. `webreplay::run_with` takes the time the consoles stand at
+(`Options { totp_at, mutate }`); `hte-console web-signin-replay` still uses the wall clock and `HTE_WEBREPLAY_MUTATE`.
+
 ## 2.5.0 (2026-12-08): CortenDesk 1.23.1 to 1.24.0 ported where it applies, the old name gone, the ID server's own name
 `hbbs` is 1.5.1-hte.2 (`../HTE.md`: only the dropped old setting names and the relay report's user agent).
 - Web client: the bundle in `rdclient/` is upstream's CortenDesk 1.24.0 build (same branding substitutions, all still matching). New in it:

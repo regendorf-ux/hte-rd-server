@@ -767,25 +767,29 @@ async fn no_secret_reaches_the_log() {
 
 // ------------------------------------------------------------------------------------------- the replay ---
 
+/// Both consoles' clocks stand still at one time per pair (the throttle steps need that: a moving clock lets the lockout run out between
+/// attempts on a slow machine), and the replay computes the TOTP code for that same time. Before 2.5.1 the code came from the wall
+/// clock, and the second pair reused the time taken before the whole first replay: on a loaded runner the code fell outside the
+/// console's one-step window, two-factor failed and `/account` had no form ("no csrf-token", CI of hte-rd-server-v2.5.0).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_web_sign_in_replay_sees_no_difference_between_two_identical_consoles_and_sees_a_real_one() {
+    use hte_console::webreplay::{run_with, Options};
     let (a, b) = (harness().await, harness().await);
-    // the replay computes the TOTP step from the wall clock, as it does against the previous console
     let now = chrono::Utc::now().timestamp();
     a.clock.store(now, Ordering::SeqCst);
     b.clock.store(now, Ordering::SeqCst);
-    let r = hte_console::webreplay::run(&a.url, &b.url).await.unwrap();
+    let r = run_with(&a.url, &b.url, Options { totp_at: Some(now), mutate: false }).await.unwrap();
     assert!(r.total > 60, "{}", r.total);
     assert!(r.differences.is_empty(), "{:#?}", r.differences);
     // both consoles wrote the same login rows
     assert_eq!(a.logins(), b.logins());
     assert!(a.count("alarm_logs where typ = 100") == 1 && b.count("alarm_logs where typ = 100") == 1);
+    // a frozen time far from the wall clock: the code still matches (the replay and the consoles agree on the time)
     let (c, d) = (harness().await, harness().await);
-    c.clock.store(now, Ordering::SeqCst);
-    d.clock.store(now, Ordering::SeqCst);
-    std::env::set_var("HTE_WEBREPLAY_MUTATE", "1");
-    let r = hte_console::webreplay::run(&c.url, &d.url).await.unwrap();
-    std::env::remove_var("HTE_WEBREPLAY_MUTATE");
+    let then = now - 3600;
+    c.clock.store(then, Ordering::SeqCst);
+    d.clock.store(then, Ordering::SeqCst);
+    let r = run_with(&c.url, &d.url, Options { totp_at: Some(then), mutate: true }).await.unwrap();
     assert_eq!(r.differences.len(), 1, "{:#?}", r.differences);
 }
 
