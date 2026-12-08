@@ -4,6 +4,16 @@ New HTE code (AGPL-3.0), not a change to upstream. The fork-level statement is `
 
 ## 2.5.0 (2026-12-08): CortenDesk 1.23.1 to 1.24.0 ported where it applies, the old name gone, the ID server's own name
 `hbbs` is 1.5.1-hte.2 (`../HTE.md`: only the dropped old setting names and the relay report's user agent).
+- Web client: the bundle in `rdclient/` is upstream's CortenDesk 1.24.0 build (same branding substitutions, all still matching). New in it:
+  **custom scale**, a slider and a number field in the scale menu, 25 to 400 % of the remote's own pixels (100 % = one remote pixel per
+  screen pixel at any display scaling or browser zoom; whole multiples drawn with hard edges; on a touch screen it follows pinch zoom;
+  remembered with the other session settings) (#202, #201). It also carries 1.24.0's Ukrainian and Turkish texts. Image label
+  `com.hte.remote.upstream.cortendesk-webclient` 1.24.0.
+- Settings > Server, Relay Server: read-only, showing the relay hbbs actually hands out (`RUSTDESK_RELAY_ADVERTISED`, from
+  `HTE_REMOTE_RELAY_SERVER` or the ID server's name), with why it is fixed: the relay gate pairs only sessions this hbbs admitted, so a relay
+  elsewhere could not carry them. A posted value is not saved. The "Relay Servers" pool card shows only while a pool is saved (then read-only,
+  saying hbbs does not use it, with Remove). Fleet Diagnostics and `/health/ready` probe that relay, not a saved value. (Upstream made the
+  field work instead, 1.23.1 #181; HTE's gate rules that out.)
 - Device editor: saving a device into a group the editor cannot reach is refused ("Pick an accessible device group."), also when the browser
   posts a group the list did not offer; keeping the group a device already sits in stays allowed (CortenDesk 1.23.1). Test
   `device_editor_refuses_a_group_out_of_reach` (`tests/pages7b.rs`).

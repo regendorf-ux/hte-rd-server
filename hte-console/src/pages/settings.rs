@@ -96,6 +96,18 @@ pub(crate) fn server_value(c: &Connection, name: &str, envs: &[&str]) -> Result<
     Ok(envs.iter().filter_map(|e| crate::envvar::var(e).ok()).map(|v| v.trim().to_string()).find(|v| !v.is_empty()).unwrap_or_default())
 }
 
+/// HTE: the relay hbbs hands to clients, `-r` on its command line, which the image's entrypoint sets from `RUSTDESK_RELAY_ADVERTISED`
+/// (`HTE_REMOTE_RELAY_SERVER`, by default the ID server's name on 21117). Fixed, not a setting: the relay gate pairs only sessions this
+/// hbbs let through, so a relay elsewhere could not carry them. The saved `relay_server` (CortenDesk's field, #181) is not read.
+pub(crate) fn advertised_relay() -> String {
+    ["RUSTDESK_RELAY_ADVERTISED", "HTE_REMOTE_RELAY_SERVER", "HTE_CONSOLE_RELAY_SERVER"]
+        .iter()
+        .filter_map(|e| crate::envvar::var(e).ok())
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
+}
+
 fn env_or(name: &str, default: &str) -> String {
     crate::envvar::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
@@ -114,7 +126,7 @@ fn load(ctx: &Ctx, c: &Connection) -> Result<(Values, Vec<(String, String)>), Fa
         v.insert(k.to_string(), json!(x));
     };
     s(&mut v, "id_server", server_value(c, "id_server", &["HTE_CONSOLE_ID_SERVER", "HTE_REMOTE_ID_SERVER"])?);
-    s(&mut v, "relay_server", server_value(c, "relay_server", &["HTE_CONSOLE_RELAY_SERVER", "HTE_REMOTE_RELAY_SERVER"])?);
+    s(&mut v, "relay_server", advertised_relay());
     s(&mut v, "public_key", server_value(c, "public_key", &["HTE_CONSOLE_PUBLIC_KEY", "HTE_REMOTE_PUBLIC_KEY"])?);
     let window = txt(c, "online_window", &env_or("HTE_REMOTE_ONLINE_WINDOW", "60"))?;
     s(&mut v, "online_window", (if int_of(&window) == 0 { 60 } else { int_of(&window) }).to_string());
@@ -777,7 +789,7 @@ pub fn save(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
         }
         now_s("relay_servers", &php::json_encode(&Val::Arr(rows)).unwrap_or_else(|| "[]".into()))?;
         now_s("id_server", vs(&v, "id_server").trim())?;
-        now_s("relay_server", vs(&v, "relay_server").trim())?;
+        // HTE: the relay field is read-only (`advertised_relay`); a posted value is ignored
         now_s("public_key", vs(&v, "public_key").trim())?;
         now_s("online_window", &int_of(&vs(&v, "online_window")).to_string())?;
         now_s("rdgen_url", vs(&v, "rdgen_url").trim_end_matches('/'))?;
@@ -980,17 +992,8 @@ pub fn snooze(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
     Ok(Reply::Redirect("/settings?tab=notifications".into()))
 }
 
-/// `Setting::relayServers()`'s addresses: the pool's non-empty rows, else the single `relay_server` (or its environment default).
-pub(crate) fn relay_pool(c: &Connection) -> Result<Vec<String>, Fault> {
-    let raw = txt(c, "relay_servers", "")?;
-    if !raw.is_empty() {
-        if let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(&raw) {
-            let list: Vec<String> = rows.iter().map(|r| value_text(r.get("address")).trim().to_string()).filter(|a| !a.is_empty()).collect();
-            if !list.is_empty() {
-                return Ok(list);
-            }
-        }
-    }
-    let single = server_value(c, "relay_server", &["HTE_CONSOLE_RELAY_SERVER", "HTE_REMOTE_RELAY_SERVER"])?;
-    Ok(if single.is_empty() { vec![] } else { vec![single] })
+/// The relays the readiness check probes: the one hbbs hands out (`advertised_relay`). A saved pool is not used by hbbs (HTE: fixed relay).
+pub(crate) fn relay_pool(_c: &Connection) -> Result<Vec<String>, Fault> {
+    let r = advertised_relay();
+    Ok(if r.is_empty() { vec![] } else { vec![r] })
 }

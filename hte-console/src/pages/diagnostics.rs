@@ -231,7 +231,11 @@ pub fn report(ctx: &Ctx, c: &Connection) -> Result<Report, Fault> {
         .and_then(|r| if r.is_null("aggregate") { None } else { Some(s(&r, "aggregate")) });
 
     let mut id = server(c, "id_server", &["HTE_CONSOLE_ID_SERVER", "HTE_REMOTE_ID_SERVER"], 21116)?;
-    let mut relay = server(c, "relay_server", &["HTE_CONSOLE_RELAY_SERVER", "HTE_REMOTE_RELAY_SERVER"], 21117)?;
+    // HTE: the relay hbbs really hands out, not the saved field
+    let mut relay = {
+        let (host, port) = parse_server(&super::settings::advertised_relay(), 21117);
+        Server { configured: !host.is_empty(), port, host_label: host_label(&host), probe: None, host }
+    };
     probe_all(&mut [&mut id, &mut relay]);
 
     let versions = versions

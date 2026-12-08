@@ -236,6 +236,10 @@ fn squash(s: &str) -> String {
 fn tok() -> (&'static str, &'static str) {
     ("_token", TOKEN)
 }
+/// HTE 2.5.0: the relay the probes use is the one hbbs hands out (`RUSTDESK_RELAY_ADVERTISED`, process-wide), not a saved setting; the tests
+/// that set it take this lock.
+static RELAY_ENV: Mutex<()> = Mutex::new(());
+
 /// The scheduler heartbeat as hte-console's `diagnostics` sweep writes it (`Cache::forever`), `secs` ago.
 fn heartbeat(h: &H, secs: i64) {
     let at = chrono::DateTime::<chrono::Utc>::from_timestamp(NOW - secs, 0).unwrap().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
@@ -254,6 +258,7 @@ fn card<'a>(body: &'a str, label: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn fleet_diagnostics() {
+    let _env = RELAY_ENV.lock().unwrap_or_else(|e| e.into_inner());
     let h = harness().await;
     let admin = h.login(&sid("a"), 1, json!({}));
     let dana = h.login(&sid("d"), 2, json!({}));
@@ -265,7 +270,9 @@ async fn fleet_diagnostics() {
         let x = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         x.local_addr().unwrap().port()
     };
-    h.sql(&format!("insert into settings (key, value, created_at, updated_at) values ('id_server', '127.0.0.1:{port}', '2025-01-01 00:00:00', '2025-01-01 00:00:00'), ('relay_server', 'localhost:{closed}', '2025-01-01 00:00:00', '2025-01-01 00:00:00');"));
+    // the relay hbbs hands out does not answer; a saved relay field that would answer is not what is probed
+    std::env::set_var("RUSTDESK_RELAY_ADVERTISED", format!("localhost:{closed}"));
+    h.sql(&format!("insert into settings (key, value, created_at, updated_at) values ('id_server', '127.0.0.1:{port}', '2025-01-01 00:00:00', '2025-01-01 00:00:00'), ('relay_server', '127.0.0.1:{port}', '2025-01-01 00:00:00', '2025-01-01 00:00:00');"));
     heartbeat(&h, 50);
 
     let r = h.get("/diagnostics", &admin).await;
@@ -316,20 +323,26 @@ async fn fleet_diagnostics() {
         assert_eq!((r.status, r.path()), (302, "/".to_string()));
         assert_eq!(h.get("/diagnostics/export", c).await.status, 302);
     }
+    std::env::remove_var("RUSTDESK_RELAY_ADVERTISED");
     drop(l);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn health_routes() {
+    let _env = RELAY_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("RUSTDESK_RELAY_ADVERTISED");
     let h = harness().await;
     let r = h.go("GET", "/health/live", None, None, "", &[]).await;
     assert_eq!((r.status, r.body.as_str()), (200, r#"{"live":true}"#));
-    // nothing configured: ready (an empty pool is not a dependency)
-    let r = h.go("GET", "/health/ready", None, None, "", &[]).await;
-    assert_eq!((r.status, r.body.as_str()), (200, r#"{"ready":true,"database":true,"id_server":true,"relay_server":true}"#));
+    // nothing configured: ready; a saved pool (which hbbs does not use) is not probed
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     h.sql(&format!("insert into settings (key, value, created_at, updated_at) values ('relay_servers', '[{{\"address\":\"127.0.0.1:{closed}\",\"geo\":\"\"}}]', '2025-01-01 00:00:00', '2025-01-01 00:00:00');"));
     let r = h.go("GET", "/health/ready", None, None, "", &[]).await;
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"ready":true,"database":true,"id_server":true,"relay_server":true}"#));
+    // the relay hbbs hands out does not answer
+    std::env::set_var("RUSTDESK_RELAY_ADVERTISED", format!("127.0.0.1:{closed}"));
+    let r = h.go("GET", "/health/ready", None, None, "", &[]).await;
+    std::env::remove_var("RUSTDESK_RELAY_ADVERTISED");
     assert_eq!((r.status, r.body.as_str()), (503, r#"{"ready":false,"database":true,"id_server":true,"relay_server":false}"#));
     // The previous console's global limit: 30 readiness probes a minute (3 used above), then 429 with Retry-After
     let mut last = 0;

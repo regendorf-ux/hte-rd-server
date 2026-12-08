@@ -47,8 +47,11 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Relay Server (hbbr)</label>
-                        <input type="text" class="form-control{{ ' is-invalid' if e.relay_server else '' }}" name="relay_server" value="{{ v.relay_server }}" placeholder="e.g. hbbs.example.com:21117">
-                        {% if e.relay_server %}<div class="invalid-feedback">{{ e.relay_server }}</div>{% endif %}
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="ri-lock-line"></i></span>
+                            <input type="text" class="form-control rd-mono" value="{{ v.relay_server }}" readonly>
+                        </div>
+                        <div class="form-text">What the ID server hands to clients for the relay. Set by the container (<code>HTE_REMOTE_RELAY_SERVER</code>; by default the ID server's name on port 21117), not here: this relay pairs only sessions this ID server let through, so a relay elsewhere could not carry them.</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Public Key</label>
@@ -177,33 +180,31 @@
                 </div>
             </div>
 
+            {# HTE: hbbs does not use a saved pool (the relay is fixed, see above): shown only when one is saved, so it can be cleared #}
+            {% if relays %}
             <div class="card">
                 <div class="card-header"><h5 class="card-title mb-0">Relay Servers</h5></div>
                 <div class="card-body">
-                    <p class="text-muted fs-13 mb-3">The relay pool (hbbr) your rendezvous server hands to clients. Relay selection is decided by hbbs at connect time — the console stores this list so it can manage the server's <code>relay-servers</code> config. Geo tags are for your own documentation. Leave empty to use the single <strong>Relay Server (hbbr)</strong> above as the fallback.</p>
+                    <p class="text-warning fs-13 mb-3">A relay pool is saved, but the ID server does not use it: clients always get the relay above. Remove the rows to clear it.</p>
                     {% for r in relays %}
                     <div class="row g-2 mb-2 align-items-start">
                         <div class="col-12 col-sm">
-                            <input type="text" class="form-control{{ ' is-invalid' if r.e_address else '' }}" name="relay_address[]" value="{{ r.address }}" placeholder="relay.example.com:21117">
-                            {% if r.e_address %}<div class="invalid-feedback">{{ r.e_address }}</div>{% endif %}
+                            <input type="text" class="form-control rd-mono" name="relay_address[]" value="{{ r.address }}" readonly>
                         </div>
                         <div class="col-8 col-sm-4">
-                            <input type="text" class="form-control{{ ' is-invalid' if r.e_geo else '' }}" name="relay_geo[]" value="{{ r.geo }}" placeholder="Geo tag">
-                            {% if r.e_geo %}<div class="invalid-feedback">{{ r.e_geo }}</div>{% endif %}
+                            <input type="text" class="form-control" name="relay_geo[]" value="{{ r.geo }}" readonly>
                         </div>
                         <div class="col-4 col-sm-auto d-grid">
                             <button type="submit" formaction="/settings/relay" formnovalidate name="do" value="remove:{{ loop.index0 }}" class="btn btn-light text-danger" title="Remove relay"{{ '' if can_manage else ' disabled' }}><i class="ri-close-line"></i></button>
                         </div>
                     </div>
-                    {% else %}
-                    <p class="text-muted fs-13 fst-italic mb-2">No relay servers configured — using the single relay fallback above.</p>
                     {% endfor %}
                     <div class="d-flex gap-2 mt-3">
-                        <button type="submit" formaction="/settings/relay" formnovalidate name="do" value="add" class="btn btn-light"{{ '' if can_manage else ' disabled' }}><i class="ri-add-line me-1"></i>Add relay</button>
                         <button type="submit" class="btn btn-primary"{{ '' if can_manage else ' disabled' }}><i class="ri-save-line me-1"></i>Save Settings</button>
                     </div>
                 </div>
             </div>
+            {% endif %}
         </div></div>
     </div>
 

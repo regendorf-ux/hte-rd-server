@@ -820,7 +820,7 @@ async fn the_settings_page() {
     assert!(r.body.contains("Provider URL, client ID and client secret are all required to enable SSO."));
     // a save, with the secrets
     let fields = base(&[
-        ("id_server", " hbbs.example.test:21116 "), ("rdgen_url", "https://rdgen.example.test/"), ("client_url_scheme", "Level1:"), ("downloads_on_login", "1"), ("server_ip_match", "1"), ("hte_scope_enforce", "1"), ("web_client_webrtc", "1"), ("web_client_ice_servers", " STUN:stun.example.test:3478 , turn://u:p@turn.example.test "),
+        ("id_server", " hbbs.example.test:21116 "), ("relay_server", "elsewhere.example.test:21117"), ("rdgen_url", "https://rdgen.example.test/"), ("client_url_scheme", "Level1:"), ("downloads_on_login", "1"), ("server_ip_match", "1"), ("hte_scope_enforce", "1"), ("web_client_webrtc", "1"), ("web_client_ice_servers", " STUN:stun.example.test:3478 , turn://u:p@turn.example.test "),
         ("relay_address[]", "r1.example.test:21117"), ("relay_geo[]", "eu"), ("relay_address[]", ""), ("relay_geo[]", ""),
         ("oidc_enabled", "1"), ("oidc_discovery_url", "https://idp.example.test/"), ("oidc_client_id", "cid"), ("oidc_client_secret", "topsecret-value"),
         ("smtp_host", "smtp.example.test"), ("smtp_from_address", "c@example.test"), ("smtp_enabled", "1"), ("smtp_password", "smtp-pass-123"), ("email_login_verification", "1"), ("smtp_footer", "  Questions? Ask the help desk.  "),
@@ -834,6 +834,10 @@ async fn the_settings_page() {
     assert_eq!(h.text("select value from settings where key = 'rdgen_url'"), "https://rdgen.example.test");
     assert_eq!(h.text("select value from settings where key = 'client_url_scheme'"), "level1");
     assert_eq!(h.text("select value from settings where key = 'relay_servers'"), r#"[{"address":"r1.example.test:21117","geo":"eu"}]"#);
+    assert_eq!(h.count("settings where key = 'relay_server'"), 0, "the relay field is read-only: a posted value is not saved");
+    let page = h.get("/settings?tab=server", &cookie).await.body;
+    assert!(page.contains("A relay pool is saved, but the ID server does not use it"), "a saved pool shows, read-only, with the note");
+    assert!(!page.contains(r#"name="relay_server""#) && page.contains("HTE_REMOTE_RELAY_SERVER"));
     assert_eq!(h.text("select value from settings where key = 'oidc_discovery_url'"), "https://idp.example.test");
     assert_eq!(h.text("select value from settings where key = 'server_ip_match'"), "1");
     assert_eq!(h.text("select value from settings where key = 'hte_scope_enforce'"), "1");
