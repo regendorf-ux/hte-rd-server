@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "hte-console"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "aes",
  "axum 0.7.9",
