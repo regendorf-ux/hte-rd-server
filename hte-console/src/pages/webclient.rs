@@ -278,12 +278,21 @@ pub(super) fn server_key(c: &Connection) -> Result<String, Fault> {
 /// ICE servers the browser should use (`""` = the browser client's built-in public STUN servers). A direct WebRTC session goes
 /// from the browser to the device without the relay; the ID server still carries the offer, and the device still asks for the
 /// password, which `credential` gives only for a computer in the person's reach.
+pub(super) fn with_hairpin(ice_servers: String, cidrs: Vec<String>) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("iceServers".into(), Value::String(ice_servers));
+    if !cidrs.is_empty() {
+        obj.insert("hairpinCidrs".into(), json!(cidrs));
+    }
+    Value::Object(obj)
+}
+
 pub(super) fn webrtc(c: &Connection) -> Result<Value, Fault> {
     if !super::settings::webrtc_on(c)? {
         return Ok(Value::Null);
     }
     let saved = String::from_utf8_lossy(&db::setting(c, "webclient_ice_servers", "")?).into_owned();
-    Ok(json!({"iceServers": crate::ice::normalize(&saved).unwrap_or_default()}))
+    Ok(with_hairpin(crate::ice::normalize(&saved).unwrap_or_default(), crate::ice::configured_hairpin_cidrs()))
 }
 
 /// GET /webclient[?id=...]
@@ -431,5 +440,14 @@ mod tests {
         std::env::set_var("APP_URL", "https://x.test:443");
         assert_eq!(ws_base(&h), "wss://x.test");
         std::env::remove_var("APP_URL");
+    }
+
+    #[test]
+    fn webrtc_includes_hairpin_cidrs_only_when_non_empty() {
+        assert_eq!(with_hairpin("".into(), vec![]), json!({"iceServers": ""}));
+        assert_eq!(
+            with_hairpin("stun:stun.example.test".into(), vec!["203.0.113.0/24".into()]),
+            json!({"iceServers": "stun:stun.example.test", "hairpinCidrs": ["203.0.113.0/24"]})
+        );
     }
 }

@@ -368,6 +368,10 @@ pub fn probe(c: &Connection, rule: &crate::validate::Rule, v: &Val) -> Result<bo
     use crate::validate::Rule;
     match rule {
         Rule::Unique(table, col, ignore) => {
+            if *table == "users" && *col == "username" {
+                let bytes = v.to_php_string().unwrap_or_default();
+                return Ok(!db::username_taken(c, &bytes, *ignore)?);
+            }
             let mut sql = format!(r#"select count(*) as aggregate from "{table}" where "{col}" = ?"#);
             let mut p = vec![P(v.clone())];
             if let Some(id) = ignore {

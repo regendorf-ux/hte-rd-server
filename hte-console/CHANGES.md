@@ -2,6 +2,21 @@
 
 New HTE code (AGPL-3.0), not a change to upstream. The fork-level statement is `../HTE.md`.
 
+## 2.5.2 (2026-12-19): CortenDesk 1.24.1 and 1.24.2 ported where applicable
+`hbbs` is unchanged (`1.5.1-hte.2`, upstream CortenDesk Server 1.5.1).
+- Web client: the bundle in `rdclient/` is upstream's CortenDesk 1.24.2 build (same branding substitutions, all still matching). Includes
+  1.24.1's custom scale on touch screens (`#223`) and scale menu on tablets, plus 1.24.2's WebRTC same-LAN non-hairpinning NAT handling (`#224`).
+  Image label `com.hte.remote.upstream.cortendesk-webclient` 1.24.2.
+- `HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS` (`src/ice.rs`, `src/pages/webclient.rs`, `src/pages/share.rs`): optional comma-separated IPv4/IPv6 CIDRs
+  for non-hairpinning NAT networks, passed as `webrtc.hairpinCidrs` to `/webclient` and share viewer pages when configured (invalid entries dropped).
+- Case-insensitive usernames on SQLite (1.24.1, `#222`): `db::user_for_login` and `db::username_taken` in `src/sqlite.rs`, used by console sign-in
+  (`src/pages/login.rs`), client sign-in (`src/signin.rs`), password reset (`src/pages/challenge.rs`), user creation/rename (`src/pages/kit.rs`,
+  `src/admin_ctl.rs`), invitations (`src/pages/invitations.rs`) and OIDC username generation (`src/resolver.rs`). Exact matches win; two legacy
+  accounts differing only in case match neither on a non-exact login.
+- Not applicable to `hte-console`: PHP/Composer dependency updates in 1.24.1 and 1.24.2 (Symfony, Laravel, Guzzle, Livewire, phpdotenv, Carbon,
+  commonmark, otphp — this console is Rust with no PHP), diagnostics relay server (`#217`, already uses `RUSTDESK_RELAY_ADVERTISED` since 2.5.0),
+  and address book default password (`#166`, HTE uses per-computer sealed passwords via `POST /webclient/credential`).
+
 ## 2.5.1 (2026-12-08): a test fix
 The CI run of the 2.5.0 tag failed in one test, so 2.5.0 has no image; 2.5.1 is the same programs. The web sign-in replay test froze both
 consoles' clocks but computed the two-factor code from the wall clock, and its second pair reused the time taken before the whole first

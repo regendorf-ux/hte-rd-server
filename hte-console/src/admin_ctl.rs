@@ -103,6 +103,10 @@ fn belongs_to(c: &Connection, table: &str, fk: &Val) -> Result<Option<Row>, Faul
 fn probe(c: &Connection, rule: &Rule, v: &Val) -> Result<bool, Fault> {
     match rule {
         Rule::Unique(table, col, ignore) => {
+            if *table == "users" && *col == "username" {
+                let bytes = flat_first(v).to_php_string().unwrap_or_default();
+                return Ok(!db::username_taken(c, &bytes, *ignore)?);
+            }
             let mut sql = format!(r#"select count(*) as aggregate from "{table}" where "{col}" = ?"#);
             let mut p = vec![P(flat_first(v))];
             if let Some(id) = ignore {

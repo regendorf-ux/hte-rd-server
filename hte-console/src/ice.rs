@@ -143,6 +143,45 @@ fn valid_port(port: Option<&str>) -> bool {
     }
 }
 
+/// The valid networks from a comma-separated list of IPv4/IPv6 CIDRs (bare addresses get `/32` or `/128`), deduplicated in
+/// order. Used for `HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS`: public networks whose NAT does not hairpin.
+pub fn hairpin_cidrs(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in entries(value) {
+        let mut parts = entry.splitn(3, '/');
+        let Some(ip) = parts.next() else { continue };
+        let prefix = parts.next();
+        if parts.next().is_some() {
+            continue;
+        }
+        let max = if ip.parse::<Ipv4Addr>().is_ok() {
+            32u32
+        } else if ip.parse::<Ipv6Addr>().is_ok() {
+            128u32
+        } else {
+            continue;
+        };
+        let p = match prefix {
+            None => max,
+            Some(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => match s.parse::<u32>() {
+                Ok(n) if n <= max => n,
+                _ => continue,
+            },
+            Some(_) => continue,
+        };
+        let norm = format!("{}/{p}", ip.to_ascii_lowercase());
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+/// The configured non-hairpinning NAT networks (`HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS`).
+pub fn configured_hairpin_cidrs() -> Vec<String> {
+    hairpin_cidrs(&crate::envvar::var("HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS").unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +226,16 @@ mod tests {
         }
         assert_eq!(first_invalid("stun:ok.example.test, turn://x"), Some("turn://x"));
         assert_eq!(first_invalid("stun:ok.example.test"), None);
+    }
+
+    #[test]
+    fn hairpin_cidrs_keeps_valid_networks_and_drops_bad_ones() {
+        assert_eq!(
+            hairpin_cidrs(" 203.0.113.0/24, nonsense, 198.51.100.7 ,2001:DB8::/33, 10.0.0.0/40, 203.0.113.0/24, 203.0.113.1/24/32, 198.51.100.2/"),
+            vec!["203.0.113.0/24", "198.51.100.7/32", "2001:db8::/33"]
+        );
+        assert!(hairpin_cidrs("").is_empty());
+        assert!(hairpin_cidrs(" , ").is_empty());
     }
 
     #[test]

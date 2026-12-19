@@ -437,7 +437,12 @@ async fn start(State(p): State<Arc<Pages>>, ConnectInfo(peer): ConnectInfo<Socke
             v => {
                 let list = v.get("iceServers").and_then(|x| x.as_str()).unwrap_or("");
                 let stun: Vec<&str> = crate::ice::entries(list).into_iter().filter(|e| e.to_ascii_lowercase().starts_with("stun:") || e.to_ascii_lowercase().starts_with("stuns:")).collect();
-                json!({"iceServers": stun.join(",")})
+                let cidrs: Vec<String> = v
+                    .get("hairpinCidrs")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| arr.iter().filter_map(|i| i.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                super::webclient::with_hairpin(stun.join(","), cidrs)
             }
         };
         let short: String = label.chars().take(60).collect();

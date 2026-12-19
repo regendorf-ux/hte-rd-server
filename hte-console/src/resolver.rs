@@ -214,7 +214,7 @@ fn unique_username(c: &Connection, claims: &Val, email: &[u8]) -> Result<Vec<u8>
     base.truncate(45);
     let mut username = base.clone();
     let mut suffix = 1;
-    while db::first(c, r#"select exists(select * from "users" where "username" = ?) as "exists""#, &[P(Val::Str(username.clone()))])?.map_or(false, |r| r.val("exists").to_bool()) {
+    while db::username_taken(c, &username, None)? {
         username = base.clone();
         username.extend_from_slice(format!("_{suffix}").as_bytes());
         suffix += 1;

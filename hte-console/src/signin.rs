@@ -292,7 +292,7 @@ fn login_inner(n: &Native, c: &Connection, input: &Input, ip: &str, now: i64) ->
     }
     let username = input.string("username")?;
     let password = input.string("password")?;
-    let user = db::first(c, r#"select * from "users" where "username" = ? limit 1"#, &[P(Val::Str(username.clone()))])?;
+    let user = db::user_for_login(c, &username)?;
     let ok = match &user {
         Some(u) if u.val("is_active").to_bool() && !password.is_empty() => laravel::hash_check(&password, &u.val("password"))?,
         _ => {

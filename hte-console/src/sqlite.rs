@@ -164,3 +164,69 @@ pub fn update_dirty(c: &Connection, table: &str, row: &mut Row, changes: Vec<(&s
     exec(c, &sql, &params)?;
     Ok(true)
 }
+
+/// The account a typed username signs in to: exact match first, else the unique account differing only in letter case.
+/// Two legacy SQLite accounts that differ only in case match neither (CortenDesk 1.24.1, #222).
+pub fn user_for_login(c: &Connection, username: &[u8]) -> Result<Option<Row>, Fault> {
+    if username.is_empty() {
+        return Ok(None);
+    }
+    if let Some(exact) = first(c, r#"select * from "users" where "username" = ? limit 1"#, &[P(Val::Str(username.to_vec()))])? {
+        return Ok(Some(exact));
+    }
+    let mut matches = rows(c, r#"select * from "users" where lower("username") = lower(?) limit 2"#, &[P(Val::Str(username.to_vec()))])?;
+    Ok(if matches.len() == 1 { matches.pop() } else { None })
+}
+
+/// Whether an account already has this username in any letter case (ignoring `except_id` when given).
+pub fn username_taken(c: &Connection, username: &[u8], except_id: Option<i64>) -> Result<bool, Fault> {
+    let (sql, params) = match except_id {
+        Some(id) => (r#"select count(*) as aggregate from "users" where lower("username") = lower(?) and "id" <> ?"#, vec![P(Val::Str(username.to_vec())), P(Val::Int(id))]),
+        None => (r#"select count(*) as aggregate from "users" where lower("username") = lower(?)"#, vec![P(Val::Str(username.to_vec()))]),
+    };
+    Ok(first(c, sql, &params)?.map_or(false, |r| r.val("aggregate").to_int() > 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem_users() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(r#"create table "users" ("id" integer primary key, "username" text not null);"#).unwrap();
+        c
+    }
+
+    #[test]
+    fn user_for_login_matches_case_insensitively_unless_ambiguous() {
+        let c = mem_users();
+        c.execute_batch(
+            r#"
+            insert into "users" ("id", "username") values (1, 'admin');
+            insert into "users" ("id", "username") values (2, 'alice');
+            insert into "users" ("id", "username") values (3, 'Alice');
+            "#,
+        )
+        .unwrap();
+        assert_eq!(user_for_login(&c, b"").unwrap().map(|r| r.id()), None);
+        assert_eq!(user_for_login(&c, b"admin").unwrap().map(|r| r.id()), Some(1));
+        assert_eq!(user_for_login(&c, b"Admin").unwrap().map(|r| r.id()), Some(1));
+        assert_eq!(user_for_login(&c, b"ADMIN").unwrap().map(|r| r.id()), Some(1));
+        assert_eq!(user_for_login(&c, b"nobody").unwrap().map(|r| r.id()), None);
+        // exact match still resolves an ambiguous legacy pair; non-exact matches neither
+        assert_eq!(user_for_login(&c, b"alice").unwrap().map(|r| r.id()), Some(2));
+        assert_eq!(user_for_login(&c, b"Alice").unwrap().map(|r| r.id()), Some(3));
+        assert_eq!(user_for_login(&c, b"ALICE").unwrap().map(|r| r.id()), None);
+    }
+
+    #[test]
+    fn username_taken_ignores_case_and_respects_except_id() {
+        let c = mem_users();
+        c.execute_batch(r#"insert into "users" ("id", "username") values (1, 'dana');"#).unwrap();
+        assert!(username_taken(&c, b"dana", None).unwrap());
+        assert!(username_taken(&c, b"DANA", None).unwrap());
+        assert!(!username_taken(&c, b"DANA", Some(1)).unwrap());
+        assert!(username_taken(&c, b"DANA", Some(2)).unwrap());
+        assert!(!username_taken(&c, b"erin", None).unwrap());
+    }
+}

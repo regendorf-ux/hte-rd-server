@@ -554,7 +554,7 @@ fn password_login(p: &Pages, c: &Connection, w: &Web) -> Result<Out, Fault> {
     let remember = boolean(w.input.get("remember"));
     // Auth::validate($credentials + ['is_active' => true]): the account must exist AND be active; otherwise no hash is
     // checked in the previous console (hardened here: as long as a wrong password, so the timing does not tell which names exist)
-    let user = db::first(c, r#"select * from "users" where "username" = ? and "is_active" = ? limit 1"#, &[P(Val::Str(username.clone())), P(Val::Bool(true))])?;
+    let user = db::user_for_login(c, &username)?.filter(|u| u.val("is_active").to_bool());
     let ok = match &user {
         Some(u) => laravel::hash_check(&password, &u.val("password"))?,
         None => {

@@ -158,7 +158,8 @@ pub fn post(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
 
 fn unique_taken(c: &Connection, table: &str, col: &str, v: &str, now: i64) -> Result<bool, Fault> {
     let live = if table == "invitations" { r#" and "accepted_at" is null and "expires_at" > ?"# } else { "" };
-    let sql = format!(r#"select count(*) as aggregate from "{table}" where "{col}" = ?{live}"#);
+    let cmp = if col == "username" { format!(r#"lower("{col}") = lower(?)"#) } else { format!(r#""{col}" = ?"#) };
+    let sql = format!(r#"select count(*) as aggregate from "{table}" where {cmp}{live}"#);
     let mut params = vec![P(Val::str(v))];
     if table == "invitations" {
         params.push(P(Val::str(&laravel::ts(now))));
@@ -371,7 +372,7 @@ pub(super) fn accept_post(p: &Pages, c: &Connection, w: &Web) -> Result<Out, Fau
         return back(field, &m);
     }
     let (username, email) = (s_of(&inv, "username"), s_of(&inv, "email"));
-    if count(c, r#"select count(*) as aggregate from "users" where "username" = ?"#, &[P(Val::str(&username))])? > 0
+    if db::username_taken(c, username.as_bytes(), None)?
         || count(c, r#"select count(*) as aggregate from "users" where "email" = ?"#, &[P(Val::str(&email))])? > 0
     {
         return back("password", "An account already uses this username or email. Contact your administrator.");

@@ -978,7 +978,37 @@ async fn the_web_client() {
     // a list that no longer parses (edited in the database) is not handed on half-trusted
     h.sql("update settings set value = 'turn://no-credentials' where key = 'webclient_ice_servers'");
     assert_eq!(config_of(&h.get("/webclient?id=1001", &dana).await.body)["webrtc"], json!({"iceServers": ""}));
-    h.sql("delete from settings where key in ('webclient_webrtc', 'webclient_ice_servers')");
+    // HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS is forwarded on /webclient and share viewer bootstrap, invalid entries dropped
+    struct HairpinGuard;
+    impl Drop for HairpinGuard {
+        fn drop(&mut self) {
+            std::env::remove_var("HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS");
+        }
+    }
+    let _guard = HairpinGuard;
+    std::env::set_var("HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS", " 203.0.113.0/24, nonsense, 198.51.100.7 ,2001:DB8::/33, 10.0.0.0/40 ");
+    h.sql("update settings set value = 'stun:stun.example.test,turn://u:p@turn.example.test' where key = 'webclient_ice_servers'");
+    let expected_cidrs = json!(["203.0.113.0/24", "198.51.100.7/32", "2001:db8::/33"]);
+    assert_eq!(
+        config_of(&h.get("/webclient?id=1001", &dana).await.body)["webrtc"],
+        json!({"iceServers": "stun:stun.example.test,turn://u:p@turn.example.test", "hairpinCidrs": expected_cidrs})
+    );
+    let admin_hc = h.login(&sid("c242hc"), 1, json!({}));
+    std::env::set_var("HTE_REMOTE_SHARE_LINKS", "1");
+    h.sql("insert or replace into settings (key, value, created_at, updated_at) values ('hte_share_links', '1', '2025-01-01 00:00:00', '2025-01-01 00:00:00')");
+    let r = h.post_form("/devices/1/do", &admin_hc, &[tok(), ("do", "share-create"), ("label", "Hairpin"), ("duration", "1h"), ("viewers", "1")]).await;
+    assert_eq!(r.status, 302, "{}", r.body);
+    let stoken = share_token(&h.get("/devices/1", &admin_hc).await.body);
+    let started = share_start(&h, &stoken).await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    let started_json: Value = serde_json::from_str(&started.body).unwrap();
+    assert_eq!(started_json["client"]["webrtc"], json!({"iceServers": "stun:stun.example.test", "hairpinCidrs": expected_cidrs}));
+    drop(_guard);
+    assert_eq!(
+        config_of(&h.get("/webclient?id=1001", &dana).await.body)["webrtc"],
+        json!({"iceServers": "stun:stun.example.test,turn://u:p@turn.example.test"})
+    );
+    h.sql("delete from device_shares; delete from settings where key in ('webclient_webrtc', 'webclient_ice_servers', 'hte_share_links')");
     // the terminal page is the same page: same sign-in, same title scheme, and no person without a session gets it
     let r = h.get("/webclient?id=1001&mode=terminal", &dana).await;
     assert!(r.body.contains("<title>1001 — HTE Remote Terminal</title>"), "{}", r.body);
@@ -1454,4 +1484,16 @@ async fn share_links() {
     h.sql("update settings set value = '0' where key = 'hte_share_links'");
     assert!(policy(&h)["scope"].get("shares").is_none());
     assert_eq!(share_start(&h, &token3).await.status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn case_insensitive_usernames_refused_on_create_and_invite() {
+    let h = harness().await;
+    let admin = h.login(&sid("c242u"), 1, json!({}));
+    let r = h.post_form("/users/save", &admin, &[tok(), ("id", "0"), ("return", "/users"), ("username", "DANA"), ("name", "Dup"), ("password", "longenough1"), ("is_active", "1")]).await;
+    assert_eq!(r.status, 422);
+    assert!(r.body.contains("has already been taken"), "{}", r.body);
+    let r = h.post_form("/users/invitations", &admin, &[tok(), ("do", "save"), ("username", "DANA"), ("email", "dup@example.test"), ("name", "Dup")]).await;
+    assert_eq!(r.status, 422);
+    assert!(r.body.contains("already taken"), "{}", r.body);
 }

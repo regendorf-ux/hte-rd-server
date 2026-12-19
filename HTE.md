@@ -7,6 +7,12 @@ is licensed under the GNU AGPL-3.0. This file lists the modifications and their 
 upstream's own record stays in `CHANGES.md`, and the credits are in `NOTICE` and `hte-console/NOTICE`. Branch `hte` is upstream's
 release tag plus the commits described here; changes to upstream files are small hooks marked `// HTE`.
 
+## HTE Remote 2.5.2 (2026-12-19) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
+
+- Ported applicable CortenDesk 1.24.1 and 1.24.2 fixes into `hte-console`: web client bundle updated to 1.24.2 (touch custom scale, tablet
+  scale menu, WebRTC same-LAN non-hairpinning NAT), `HTE_REMOTE_WEBRTC_HAIRPIN_CIDRS` bootstrap setting, and case-insensitive SQLite username
+  matching and uniqueness checks. Details: `hte-console/CHANGES.md`.
+
 ## HTE Remote 2.5.0 / 2.5.1 (2026-12-08; 2.5.1: a console test fix, the 2.5.0 tag has no image) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
 
 - `src/policy.rs`, `src/relay_report.rs` (HTE lines only): `HTE_REMOTE_<X>` is read, the upstream `CORTENDESK_<X>` names no longer

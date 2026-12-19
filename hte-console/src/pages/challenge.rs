@@ -530,7 +530,10 @@ pub(super) fn forgot_post(p: &Pages, c: &Connection, w: &Web) -> Result<Out, Fau
     if let Some(m) = invalid {
         return back(p, c, w, &s, s.data.clone(), "/forgot-password", "login", &m, old);
     }
-    let user = db::first(c, r#"select * from "users" where "username" = ? or LOWER(email) = ? limit 1"#, &[P(Val::str(&login_text)), P(Val::str(&login_text.to_lowercase()))])?;
+    let user = match db::user_for_login(c, login_text.as_bytes())? {
+        Some(u) => Some(u),
+        None => db::first(c, r#"select * from "users" where LOWER(email) = ? limit 1"#, &[P(Val::str(&login_text.to_lowercase()))])?,
+    };
     let mail = match user {
         Some(u) if may_reset(&u) => dispatch_link(p, c, w, &u)?,
         Some(_) => {
