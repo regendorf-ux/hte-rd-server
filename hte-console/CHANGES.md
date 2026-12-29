@@ -2,6 +2,11 @@
 
 New HTE code (AGPL-3.0), not a change to upstream. The fork-level statement is `../HTE.md`.
 
+## 2.5.4 (2026-12-29): a test fix
+The CI run of the 2.5.3 tag failed in one test, so 2.5.3 has no image; 2.5.4 is the same programs.
+`tests/signin_api.rs::a_browser_that_goes_away_mid_exchange_releases_the_state` was not yet updated for the browser approval redirect: a dropped
+callback mid-exchange now finishes with `user_id` set and zero client tokens (poll stays pending), and concurrent callbacks return `(302, 400)`.
+
 ## 2.5.3 (2026-12-29): CortenDesk 1.24.3 security and web client fixes
 `hbbs` is unchanged (`1.5.1-hte.2`, upstream CortenDesk Server 1.5.1).
 - Device UUID guard (`src/sync.rs`): once a device has a stored `uuid`, heartbeats and sysinfo with an empty `uuid` are rejected like any other mismatch.

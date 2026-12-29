@@ -849,15 +849,19 @@ async fn a_browser_that_goes_away_mid_exchange_releases_the_state() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert!(h.native.signin.inflight.lock().unwrap().is_empty());
-    assert_eq!(h.poll(&code, "990000280").await.json()["user"]["name"], "990005001");
-    // two callbacks for one state at once: one completes, the other reads as expired
+    // Since 2.5.3 (CortenDesk 1.24.3), the exchange finishes and awaits browser approval without issuing a token.
+    assert_eq!(h.count("oidc_auth_requests where device_id = '990000280' and user_id is not null"), 1);
+    assert_eq!(h.count("client_tokens where device_id = '990000280'"), 0);
+    assert_eq!(h.poll(&code, "990000280").await.json(), json!({"error": "No authed oidc is found"}));
+    // two callbacks for one state at once: one completes (redirect to approval), the other reads as expired
     let (code, url) = h.oidc_start("990000281").await;
     let cb = h.authorize(&url, "slow-token", "anna").await;
     let (a, b) = tokio::join!(h.callback(&cb), async {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         h.callback(&cb).await
     });
-    assert_eq!((a.status, b.status), (200, 400));
+    assert_eq!((a.status, b.status), (302, 400));
+    assert_eq!(h.approve_redirect(a).await.status, 200);
     assert!(h.poll(&code, "990000281").await.json()["access_token"].is_string());
     assert!(h.native.signin.inflight.lock().unwrap().is_empty());
 }
