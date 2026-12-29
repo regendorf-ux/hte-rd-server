@@ -337,6 +337,7 @@ pub enum Endpoint {
     OidcAuth,
     OidcAuthQuery,
     ClientCallback,
+    ClientApprove,
 }
 
 impl Endpoint {
@@ -355,11 +356,13 @@ impl Endpoint {
             Endpoint::OidcAuth => "api/oidc/auth",
             Endpoint::OidcAuthQuery => "api/oidc/auth-query",
             Endpoint::ClientCallback => "login/oidc/client-callback",
+            Endpoint::ClientApprove => "login/oidc/client-approve",
         }
     }
     fn methods(self) -> &'static [&'static str] {
         match self {
             Endpoint::Version | Endpoint::LoginOptions | Endpoint::OidcAuthQuery | Endpoint::ClientCallback => &["GET", "HEAD"],
+            Endpoint::ClientApprove => &["GET", "HEAD", "POST"],
             _ => &["POST"],
         }
     }
@@ -367,12 +370,19 @@ impl Endpoint {
     fn signin(self) -> bool {
         matches!(
             self,
-            Endpoint::LoginOptions | Endpoint::Login | Endpoint::Logout | Endpoint::CurrentUser | Endpoint::OidcAuth | Endpoint::OidcAuthQuery | Endpoint::ClientCallback
+            Endpoint::LoginOptions
+                | Endpoint::Login
+                | Endpoint::Logout
+                | Endpoint::CurrentUser
+                | Endpoint::OidcAuth
+                | Endpoint::OidcAuthQuery
+                | Endpoint::ClientCallback
+                | Endpoint::ClientApprove
         )
     }
     /// A web route (HTML answers, no CORS), not `api/*`.
     fn web(self) -> bool {
-        self == Endpoint::ClientCallback
+        matches!(self, Endpoint::ClientCallback | Endpoint::ClientApprove)
     }
 }
 
@@ -391,6 +401,7 @@ pub const NATIVE_PATHS: &[(&str, Endpoint)] = &[
     ("/api/oidc/auth", Endpoint::OidcAuth),
     ("/api/oidc/auth-query", Endpoint::OidcAuthQuery),
     ("/login/oidc/client-callback", Endpoint::ClientCallback),
+    ("/login/oidc/client-approve", Endpoint::ClientApprove),
 ];
 
 /// The native routes; `fallback` (the shadow proxy) answers everything else.
@@ -439,10 +450,11 @@ async fn handle(State(n): State<Arc<Native>>, ConnectInfo(peer): ConnectInfo<Soc
     if !ep.methods().contains(&method.as_str()) {
         if method == Method::OPTIONS {
             // the router answers OPTIONS for a known path itself
-            return respond_for(ep, Reply::Text(200, vec![]), vec![("allow", ep.methods().join(",")), ("vary", "Access-Control-Request-Method".into())], false);
+            let resp = respond_for(ep, Reply::Text(200, vec![]), vec![("allow", ep.methods().join(",")), ("vary", "Access-Control-Request-Method".into())], false);
+            return if ep.web() { no_frame(resp) } else { resp };
         }
         if ep.web() {
-            return page_response(405, crate::signin::error_page(405, "Method Not Allowed"), head);
+            return no_frame(page_response(405, crate::signin::error_page(405, "Method Not Allowed"), head));
         }
         let msg = format!("The {} method is not supported for route {}. Supported methods: {}.", method, ep.route(), ep.methods().join(", "));
         return respond(json_message(405, &msg), vec![("allow", ep.methods().join(", "))], head);
@@ -469,7 +481,8 @@ async fn handle(State(n): State<Arc<Native>>, ConnectInfo(peer): ConnectInfo<Soc
     if ep.signin() {
         let root = request_root(&n, &parts.headers, peer.ip());
         let bearer = laravel::bearer_token(parts.headers.get(header::AUTHORIZATION).map(|v| v.as_bytes()));
-        return signin_route(n, ep, input, ip, root, bearer, head).await;
+        let approval_cookie = (ep == Endpoint::ClientApprove).then(|| cookie_value(&parts.headers, crate::signin::APPROVAL_COOKIE)).flatten();
+        return signin_route(n, ep, method == Method::POST, input, ip, root, bearer, approval_cookie, head).await;
     }
 
     let n2 = n.clone();
@@ -482,9 +495,29 @@ async fn handle(State(n): State<Arc<Native>>, ConnectInfo(peer): ConnectInfo<Soc
 
 fn too_large(ep: Endpoint) -> Response<Body> {
     if ep.web() {
-        return page_response(413, crate::signin::error_page(413, "Content Too Large"), false);
+        return no_frame(page_response(413, crate::signin::error_page(413, "Content Too Large"), false));
     }
     respond(json_message(413, "The POST data is too large."), vec![], false)
+}
+
+/// Never allow client OIDC pages to be framed (clickjacking protection).
+fn no_frame(mut resp: Response<Body>) -> Response<Body> {
+    resp.headers_mut().insert("x-frame-options", HeaderValue::from_static("DENY"));
+    resp.headers_mut().insert("content-security-policy", HeaderValue::from_static("frame-ancestors 'none'"));
+    resp
+}
+
+fn cookie_value(h: &HeaderMap, name: &str) -> Option<String> {
+    for raw in h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()) {
+        for part in raw.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=') {
+                if k == name && !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// `respond`, without CORS for a web route.
@@ -612,11 +645,15 @@ pub(crate) async fn blocking<T: Send + 'static>(n: &Arc<Native>, f: impl FnOnce(
 }
 
 /// Phase 2's routes: throttles, guard, handler.
-async fn signin_route(n: Arc<Native>, ep: Endpoint, input: Input, ip: String, root: Option<String>, bearer: Option<Vec<u8>>, head: bool) -> Response<Body> {
+#[allow(clippy::too_many_arguments)]
+async fn signin_route(n: Arc<Native>, ep: Endpoint, is_post: bool, input: Input, ip: String, root: Option<String>, bearer: Option<Vec<u8>>, approval_cookie: Option<String>, head: bool) -> Response<Body> {
     let now = n.now();
     let input = Arc::new(input);
     if ep == Endpoint::ClientCallback {
-        return client_callback(n, input, ip, root, head, now).await;
+        return no_frame(client_callback(n, input, ip, root, head, now).await);
+    }
+    if ep == Endpoint::ClientApprove {
+        return no_frame(client_approve(n, is_post, input, ip, root, approval_cookie, head, now).await);
     }
     let limits = signin_limits(ep, &ip);
     if let Some((r, h)) = throttle_in(&n, &limits, now) {
@@ -676,7 +713,7 @@ async fn oidc_auth(n: &Arc<Native>, input: Arc<Input>, root: Option<String>, now
 
 /// GET /login/oidc/client-callback: a page for the browser the client opened.
 async fn client_callback(n: Arc<Native>, input: Arc<Input>, ip: String, root: Option<String>, head: bool, now: i64) -> Response<Body> {
-    use crate::signin::{error_page, render_page, CallbackStart, Page};
+    use crate::signin::{error_page, render_page, CallbackResult, CallbackStart, Page};
     let Some(root) = root else { return page_response(404, error_page(404, "Not Found"), head) };
     let show = |p: Page| page_response(p.status, render_page(&p, &root, &n.signin.app_name, crate::REMOTE_VERSION), head);
     let server_error = |w: &str, f: &crate::php::Fault| {
@@ -715,16 +752,68 @@ async fn client_callback(n: Arc<Native>, input: Arc<Input>, ip: String, root: Op
     let done = tokio::spawn(async move {
         let _release = release;
         let claims = n2.signin.oidc.exchange_code(&settings, &code, &redirect, &verifier, &nonce, now).await;
-        blocking(&n2, move |_, c| crate::signin::callback_finish(c, &row, claims, &ip, now)).await
+        blocking(&n2, move |n, c| crate::signin::callback_finish(n, c, &row, claims, &ip, now)).await
     })
     .await
     .ok()
     .flatten();
     match done {
-        Some(Ok(p)) => show(p),
+        Some(Ok(CallbackResult::Page(p))) => show(p),
+        Some(Ok(CallbackResult::Approve { cookie_id })) => {
+            let secure = if root.starts_with("https://") { "; Secure" } else { "" };
+            let cookie = format!(
+                "{}={cookie_id}; Path=/login/oidc/client-approve; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+                crate::signin::APPROVAL_COOKIE,
+                crate::signin::APPROVAL_TTL
+            );
+            let target = format!("{root}/login/oidc/client-approve");
+            Response::builder()
+                .status(StatusCode::FOUND)
+                .header(header::LOCATION, HeaderValue::from_str(&target).unwrap_or(HeaderValue::from_static("/login/oidc/client-approve")))
+                .header(header::CACHE_CONTROL, "no-store, private")
+                .header("x-content-type-options", "nosniff")
+                .header("referrer-policy", "no-referrer")
+                .header(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap_or(HeaderValue::from_static("")))
+                .body(Body::empty())
+                .unwrap_or_else(|_| Response::new(Body::empty()))
+        }
         Some(Err(f)) => server_error("oidc client-callback", &f),
         None => page_response(500, error_page(500, "Server Error"), head),
     }
+}
+
+/// GET|HEAD|POST /login/oidc/client-approve: the explicit browser confirmation before issuing a client token.
+#[allow(clippy::too_many_arguments)]
+async fn client_approve(n: Arc<Native>, is_post: bool, input: Arc<Input>, ip: String, root: Option<String>, approval_cookie: Option<String>, head: bool, now: i64) -> Response<Body> {
+    use crate::signin::{error_page, render_approval_page, render_page, Page};
+    let Some(root) = root else { return page_response(404, error_page(404, "Not Found"), head) };
+    let show = |p: Page| page_response(p.status, render_page(&p, &root, &n.signin.app_name, crate::REMOTE_VERSION), head);
+    let server_error = |w: &str, f: &crate::php::Fault| {
+        let _ = fail(w, f);
+        page_response(500, error_page(500, "Server Error"), head)
+    };
+    if !is_post {
+        return match blocking(&n, move |n, c| crate::signin::approval_show(n, c, approval_cookie.as_deref(), now)).await {
+            Some(Ok(Ok((row, user, form_token)))) => {
+                page_response(200, render_approval_page(&row, &user, &form_token, &root, &n.signin.app_name, crate::REMOTE_VERSION), head)
+            }
+            Some(Ok(Err(p))) => show(p),
+            Some(Err(f)) => server_error("oidc client-approve", &f),
+            None => page_response(500, error_page(500, "Server Error"), head),
+        };
+    }
+    let i = input.clone();
+    let mut resp = match blocking(&n, move |n, c| crate::signin::approval_submit(n, c, approval_cookie.as_deref(), &i, &ip, now)).await {
+        Some(Ok(p)) => show(p),
+        Some(Err(f)) => server_error("oidc client-approve", &f),
+        None => page_response(500, error_page(500, "Server Error"), head),
+    };
+    let secure = if root.starts_with("https://") { "; Secure" } else { "" };
+    let clear = format!("{}=; Path=/login/oidc/client-approve; HttpOnly; SameSite=Lax; Max-Age=0{secure}", crate::signin::APPROVAL_COOKIE);
+    if let Ok(v) = HeaderValue::from_str(&clear) {
+        resp.headers_mut().append(header::SET_COOKIE, v);
+    }
+    resp
 }
 
 /// The `throttle:device-sync` middleware around a handler, then the handler itself.

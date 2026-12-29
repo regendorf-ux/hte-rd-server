@@ -5,10 +5,11 @@
 //! gate says (a token with Device rw is an authenticated, pre-approved registration). `address_book_*` fields need
 //! address_book rw on the token and `strategy_name` needs strategy rw, on top of the device rw the route checks.
 
-use crate::admin::{filled, token_allows, Cx, Out};
+use crate::admin::{filled, token_grants, Cx, Out};
 use crate::api::Reply;
 use crate::duplicates;
 use crate::laravel::{self, Cast};
+use crate::pages::kit::{book_permission, PERM_FULL, PERM_READ_WRITE};
 use crate::php::{self, Fault, Val};
 use crate::sqlite::{self as db, Row, P};
 
@@ -45,12 +46,28 @@ pub fn assign(cx: &Cx) -> Result<Out, Fault> {
     if !any_filled(cx, ASSIGN_FLAGS)? {
         return message("No assignment parameters provided.", 400);
     }
-    if any_filled(cx, AB_FIELDS)? && !token_allows(&cx.token, "address_book", "rw")? {
+    if any_filled(cx, AB_FIELDS)? && !token_grants(cx.c, &cx.token, &cx.user, "address_book", "rw")? {
         return message("Token lacks 'rw' permission on 'address_book'.", 403);
     }
     // a token scoped `strategy: none` must not push a policy just because it may write devices
-    if filled(cx.input, "strategy_name")? && !token_allows(&cx.token, "strategy", "rw")? {
+    if filled(cx.input, "strategy_name")? && !token_grants(cx.c, &cx.token, &cx.user, "strategy", "rw")? {
         return message("Token lacks 'rw' permission on 'strategy'.", 403);
+    }
+
+    let is_admin = cx.user.val("is_admin").to_bool();
+    // Look up an existing device up front so a non-admin cannot claim or overwrite a device outside their reach
+    // (an unowned device presenting the matching uuid is allowed because enrolment scripts often run after registration).
+    let existing = db::first(cx.c, r#"select * from "devices" where "rustdesk_id" = ? and "devices"."deleted_at" is null limit 1"#, &[P(Val::str(&id))])?;
+    if let Some(d) = &existing {
+        if !is_admin {
+            let stored = d.val("uuid").to_php_string().unwrap_or_default();
+            let unowned_match = d.is_null("user_id") && crate::sync::uuid_matches(&stored, uuid.as_bytes());
+            let owned = d.val("user_id") == cx.user.val("id");
+            let in_group = !d.is_null("device_group_id") && crate::reach::accessible_device_group_ids(cx.c, &cx.user)?.contains(&d.val("device_group_id").to_int());
+            if !unowned_match && !owned && !in_group {
+                return message("The token owner has no access to this device.", 403);
+            }
+        }
     }
 
     // resolve the named user / group / strategy / book up front, so a bad name fails before anything is written
@@ -66,8 +83,8 @@ pub fn assign(cx: &Cx) -> Result<Out, Fault> {
     if filled(cx.input, "device_group_name")? {
         let v = cx.input.get("device_group_name").cloned().unwrap_or(Val::Null);
         match cx.find_by("device_groups", false, "name", &v)? {
-            Some(g) => group_change = Some(g.val("id")),
-            None => return message(&format!("Device group '{}' not found.", input_text(cx, "device_group_name")?), 404),
+            Some(g) if is_admin || crate::reach::accessible_device_group_ids(cx.c, &cx.user)?.contains(&g.id()) => group_change = Some(g.val("id")),
+            _ => return message(&format!("Device group '{}' not found.", input_text(cx, "device_group_name")?), 404),
         }
     }
     // a named strategy becomes a DEVICE-level assignment, the highest precedence there is
@@ -83,13 +100,21 @@ pub fn assign(cx: &Cx) -> Result<Out, Fault> {
     if filled(cx.input, "address_book_name")? {
         let v = cx.input.get("address_book_name").cloned().unwrap_or(Val::Null);
         match cx.find_by("address_books", false, "name", &v)? {
-            Some(b) => book = Some(b),
-            None => return message(&format!("Address book '{}' not found.", input_text(cx, "address_book_name")?), 404),
+            Some(b) if is_admin || book_permission(cx.c, &cx.user, &b, None)? >= PERM_READ_WRITE => {
+                if !is_admin && filled(cx.input, "address_book_tag")? && book_permission(cx.c, &cx.user, &b, None)? < PERM_FULL {
+                    let tag_name = input_text(cx, "address_book_tag")?;
+                    let tag_exists = db::first(cx.c, r#"select "id" from "tags" where "address_book_id" = ? and "name" = ? limit 1"#, &[P(b.val("id")), P(Val::str(&tag_name))])?.is_some();
+                    if !tag_exists {
+                        let bname = String::from_utf8_lossy(&b.val("name").to_php_string()?).into_owned();
+                        return message(&format!("The token owner may not add tags to '{bname}'."), 403);
+                    }
+                }
+                book = Some(b);
+            }
+            _ => return message(&format!("Address book '{}' not found.", input_text(cx, "address_book_name")?), 404),
         }
     }
 
-    // match/upsert the device on the posting client's identity
-    let existing = db::first(cx.c, r#"select * from "devices" where "rustdesk_id" = ? and "devices"."deleted_at" is null limit 1"#, &[P(Val::str(&id))])?;
     let is_new = existing.is_none();
 
     // `DeviceEnrollment::defaultGroup()`: only for a device the table has not seen

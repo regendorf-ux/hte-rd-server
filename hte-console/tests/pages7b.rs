@@ -1154,6 +1154,23 @@ async fn backups_prune_and_api_tokens() {
     let r = h.get(&format!("/settings/backups/{name}"), &admin).await;
     assert_eq!((r.status, r.path()), (302, format!("/settings/backups/download?name={name}")));
 
+    // a non-admin with setting:rw still cannot see or operate backups, but may prune logs (CortenDesk 1.24.3)
+    h.sql("insert into roles (id, name, permissions, require_two_factor) values (2, 'SettingsMgr', '{\"setting\":\"rw\"}', 0)");
+    h.sql("update users set role_id = 2 where id = 2");
+    let dana = h.login(&sid("bk3"), 2, json!({}));
+    let r = h.get("/settings?tab=backups", &dana).await;
+    assert_eq!(r.status, 200);
+    assert!(!r.body.contains("data-rd-tab=\"backups\""), "backups tab hidden from non-admin");
+    assert!(!r.body.contains("data-rd-pane=\"backups\""), "backups pane hidden from non-admin");
+    assert!(r.body.contains("data-rd-pane=\"server\""));
+    for p in ["/settings/backups/run", "/settings/backups/save", "/settings/backups/test", "/settings/backups/delete", "/settings/backups/restore", "/settings/backups/upload"] {
+        assert_eq!(h.post_form(p, &dana, &[tok()]).await.status, 403, "{p}");
+    }
+    assert_eq!(h.get(&format!("/settings/backups/download?name={name}"), &dana).await.status, 403);
+    assert_eq!(h.get(&format!("/settings/backups/{name}"), &dana).await.status, 403);
+    assert_eq!(h.post_form("/settings/prune", &dana, &[tok()]).await.status, 302);
+    h.sql("update users set role_id = null where id = 2");
+
     // restore: what changed since is undone, and the log says so
     h.sql("insert into settings (key, value) values ('marker', 'after the backup')");
     let r = h.post_form("/settings/backups/restore", &admin, &[tok(), ("name", &name)]).await;

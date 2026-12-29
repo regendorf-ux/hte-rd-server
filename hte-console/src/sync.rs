@@ -22,7 +22,13 @@ fn find_device(c: &Connection, id: &[u8]) -> Result<Option<Row>, Fault> {
 
 /// `SyncController::uuidMatches($stored, $sent)`: equal as sent, or after base64 in either direction.
 pub fn uuid_matches(stored: &[u8], sent: &[u8]) -> bool {
-    if stored.is_empty() || sent.is_empty() || php::hash_equals(stored, sent) {
+    if stored.is_empty() {
+        return true;
+    }
+    if sent.is_empty() {
+        return false;
+    }
+    if php::hash_equals(stored, sent) {
         return true;
     }
     let rtrim0 = |v: Vec<u8>| {
@@ -295,8 +301,9 @@ mod tests {
 
     #[test]
     fn uuid_rules() {
+        assert!(uuid_matches(b"", b""));
         assert!(uuid_matches(b"", b"x"));
-        assert!(uuid_matches(b"x", b""));
+        assert!(!uuid_matches(b"x", b""));
         assert!(uuid_matches(b"abc", b"abc"));
         // stored plain, sent base64 (with trailing NULs trimmed)
         assert!(uuid_matches(b"abc", b"YWJjAAA="));

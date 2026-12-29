@@ -521,9 +521,12 @@ fn tab_of(t: &str) -> String {
     (if TABS.iter().any(|(k, _, _)| *k == t) { t } else { "server" }).to_string()
 }
 
-fn render(ctx: &Ctx, c: &Connection, p: Page) -> Result<Reply, Fault> {
+fn render(ctx: &Ctx, c: &Connection, mut p: Page) -> Result<Reply, Fault> {
     let can_manage = ctx.allows("setting", "rw");
     let is_admin = ctx.is_admin();
+    if p.tab == "backups" && !is_admin {
+        p.tab = "server".into();
+    }
     let l = link(ctx, c)?;
     let (scope_tone, scope_text) = scope_status(ctx, c, &l)?;
     let (pw_tone, pw_text) = password_summary(c)?;
@@ -668,7 +671,7 @@ fn render(ctx: &Ctx, c: &Connection, p: Page) -> Result<Reply, Fault> {
         })
         .collect();
 
-    let tabs: Vec<Value> = TABS.iter().map(|(k, i, l)| json!({"key": k, "icon": i, "label": l})).collect();
+    let tabs: Vec<Value> = TABS.iter().filter(|(k, _, _)| is_admin || *k != "backups").map(|(k, i, l)| json!({"key": k, "icon": i, "label": l})).collect();
     let layout = ctx.layout(c, "settings", "Settings", "System")?;
     let page = json!({
         "tab": p.tab, "tabs": tabs, "v": Value::Object(p.values.clone()), "e": Value::Object(err_all), "relays": relays, "saved": p.saved,

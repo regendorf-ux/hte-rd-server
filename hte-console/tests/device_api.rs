@@ -168,6 +168,14 @@ async fn heartbeat_uuid_pinning_and_trash() {
     let r = h.post("/api/heartbeat", json!({"id": "990000001", "uuid": "b3RoZXI="})).await;
     assert_eq!(r.body, "{}");
     assert!(h.one::<Option<String>>("select last_online_at from devices").is_none());
+    // an empty uuid once a device already has one is refused too (CortenDesk 1.24.3)
+    let r = h.post("/api/heartbeat", json!({"id": "990000001", "uuid": ""})).await;
+    assert_eq!(r.body, "{}");
+    assert!(h.one::<Option<String>>("select last_online_at from devices").is_none());
+    assert_eq!(h.post("/api/sysinfo", json!({"id": "990000001", "uuid": "", "hostname": "spoof"})).await.body, "SYSINFO_UPDATED");
+    assert_eq!(h.one::<String>("select hostname from devices"), "host-a");
+    assert_eq!(h.one::<String>("select uuid from devices"), "plain-uuid");
+    assert!(h.one::<Option<String>>("select last_online_at from devices").is_none());
     // base64 of the stored plain uuid matches, and the uuid is re-pinned in the client's form
     let sent = base64::engine::general_purpose::STANDARD.encode("plain-uuid");
     h.post("/api/heartbeat", json!({"id": "990000001", "uuid": sent})).await;

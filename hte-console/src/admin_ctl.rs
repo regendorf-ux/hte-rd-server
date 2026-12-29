@@ -343,8 +343,136 @@ fn users_store(cx: &Cx) -> R {
     cx.created(user_json(&user, None)?, "User created.")
 }
 
+fn is_admin(cx: &Cx) -> bool {
+    cx.user.val("is_admin").to_bool()
+}
+
+/// Non-admin token owner cannot touch self, another administrator, or a role-holder.
+fn guard_target(cx: &Cx, target: &Row) -> Result<Option<Reply>, Fault> {
+    if !is_admin(cx) && (target.val("id") == cx.user.val("id") || target.val("is_admin").to_bool() || !target.is_null("role_id")) {
+        return Ok(Some(cx.fail("The token owner may not change this account.", 403, 403)?));
+    }
+    Ok(None)
+}
+
+fn accessible_device_groups(cx: &Cx) -> Result<Vec<i64>, Fault> {
+    crate::reach::accessible_device_group_ids(cx.c, &cx.user)
+}
+
+fn ownership_visible_where(cx: &Cx, w: &mut W) -> Result<(), Fault> {
+    if is_admin(cx) {
+        return Ok(());
+    }
+    let groups = accessible_device_groups(cx)?;
+    if groups.is_empty() {
+        w.add(r#""devices"."user_id" = ?"#, vec![P(cx.user.val("id"))]);
+    } else {
+        let mut params = vec![P(cx.user.val("id"))];
+        params.extend(groups.iter().map(|&g| P(Val::Int(g))));
+        w.add(&format!(r#"("devices"."user_id" = ? or "devices"."device_group_id" in ({}))"#, marks(groups.len())), params);
+    }
+    Ok(())
+}
+
+fn device_ownership_visible(cx: &Cx, d: &Row) -> Result<bool, Fault> {
+    if is_admin(cx) || d.val("user_id") == cx.user.val("id") {
+        return Ok(true);
+    }
+    if d.is_null("device_group_id") {
+        return Ok(false);
+    }
+    Ok(accessible_device_groups(cx)?.contains(&d.val("device_group_id").to_int()))
+}
+
+fn authorize_device(cx: &Cx, d: &Row) -> Result<Option<Reply>, Fault> {
+    if !device_ownership_visible(cx, d)? {
+        return Ok(Some(cx.fail("Device not found.", 404, 404)?));
+    }
+    Ok(None)
+}
+
+fn authorize_book(cx: &Cx, b: &Row, min_perm: i64) -> Result<Option<Reply>, Fault> {
+    if is_admin(cx) {
+        return Ok(None);
+    }
+    if crate::pages::kit::book_permission(cx.c, &cx.user, b, None)? < min_perm {
+        return Ok(Some(cx.fail("The token owner lacks permission on this address book.", 403, 403)?));
+    }
+    Ok(None)
+}
+
+fn authorize_owner(cx: &Cx, owner_id: &Val) -> Result<Option<Reply>, Fault> {
+    if is_admin(cx) {
+        return Ok(None);
+    }
+    if *owner_id != cx.user.val("id") {
+        return Ok(Some(cx.fail("The token owner may not assign that owner.", 403, 403)?));
+    }
+    Ok(None)
+}
+
+fn visible_books_where(cx: &Cx, w: &mut W) -> Result<(), Fault> {
+    if is_admin(cx) {
+        return Ok(());
+    }
+    let groups = crate::pages::kit::user_group_ids(cx.c, cx.user.id())?;
+    let mut params = vec![P(cx.user.val("id")), P(Val::Bool(false)), P(Val::str("everyone")), P(Val::str("user")), P(cx.user.val("id")), P(Val::str("group"))];
+    let in_groups = if groups.is_empty() {
+        "0 = 1".to_string()
+    } else {
+        params.extend(groups.iter().map(|&id| P(Val::Int(id))));
+        format!(r#""subject_id" in ({})"#, marks(groups.len()))
+    };
+    w.add(
+        &format!(
+            r#"("owner_user_id" = ? or ("is_personal" = ? and exists (select * from "address_book_rules" where "address_books"."id" = "address_book_rules"."address_book_id" and ("subject_type" = ? or ("subject_type" = ? and "subject_id" = ?) or ("subject_type" = ? and {in_groups})))))"#
+        ),
+        params,
+    );
+    Ok(())
+}
+
+fn visible_devices_audit_where(cx: &Cx, w: &mut W) -> Result<(), Fault> {
+    if is_admin(cx) {
+        return Ok(());
+    }
+    let rows = crate::reach::visible_devices(cx.c, &cx.user, None, "")?;
+    if rows.is_empty() {
+        w.add("0 = 1", vec![]);
+    } else {
+        let params: Vec<P> = rows.iter().map(|r| P(r.val("rustdesk_id"))).collect();
+        w.add(&format!(r#""rustdesk_id" in ({})"#, marks(params.len())), params);
+    }
+    Ok(())
+}
+
+/// Device group IDs granted to a user group directly or through `group_accesses`.
+fn user_group_granted_device_groups(cx: &Cx, user_group_id: &Val) -> Result<Vec<i64>, Fault> {
+    let mut out: Vec<i64> = vec![];
+    for r in db::rows(cx.c, r#"select "device_group_id" from "device_group_user_group" where "user_group_id" = ?"#, &[P(user_group_id.clone())])? {
+        let id = r.val("device_group_id").to_int();
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    for r in db::rows(
+        cx.c,
+        r#"select "target_id" from "group_accesses" where "target_type" = 'device_group' and "accessor_type" = 'user_group' and "accessor_id" = ?"#,
+        &[P(user_group_id.clone())],
+    )? {
+        let id = r.val("target_id").to_int();
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
 fn users_enable(cx: &Cx) -> R {
     let mut u = cx.bound[0].clone();
+    if let Some(r) = guard_target(cx, &u)? {
+        return Ok(r);
+    }
     cx.update("users", &mut u, vec![("is_active", Val::Bool(true), Cast::Bool)])?;
     let name = text(&u.val("username"))?;
     cx.audit("user.enable", &format!("Enabled user {name} (API)"), Some("user"), Some(&name))?;
@@ -367,6 +495,9 @@ fn users_disable(cx: &Cx) -> R {
     if u.val("id") == cx.user.val("id") {
         return cx.fail("You cannot disable the token owner account.", 422, 1);
     }
+    if let Some(r) = guard_target(cx, &u)? {
+        return Ok(r);
+    }
     cx.update("users", &mut u, vec![("is_active", Val::Bool(false), Cast::Bool)])?;
     revoke_all_access(cx, &mut u)?;
     let name = text(&u.val("username"))?;
@@ -376,6 +507,9 @@ fn users_disable(cx: &Cx) -> R {
 
 fn users_force_logout(cx: &Cx) -> R {
     let mut u = cx.bound[0].clone();
+    if let Some(r) = guard_target(cx, &u)? {
+        return Ok(r);
+    }
     revoke_all_access(cx, &mut u)?;
     let name = text(&u.val("username"))?;
     cx.audit("user.force-logout", &format!("Forced logout of {name} (API)"), Some("user"), Some(&name))?;
@@ -386,6 +520,9 @@ fn users_destroy(cx: &Cx) -> R {
     let u = &cx.bound[0];
     if u.val("id") == cx.user.val("id") {
         return cx.fail("You cannot delete the token owner account.", 422, 1);
+    }
+    if let Some(r) = guard_target(cx, u)? {
+        return Ok(r);
     }
     let name = text(&u.val("username"))?;
     let id = u.val("id");
@@ -468,6 +605,7 @@ fn device_one(cx: &Cx, d: &Row) -> Result<Val, Fault> {
 fn dev_index(cx: &Cx) -> R {
     let mut w = W::new();
     w.add(r#""devices"."deleted_at" is null"#, vec![]);
+    ownership_visible_where(cx, &mut w)?;
     if filled(cx.input, "id")? {
         w.add(r#""rustdesk_id" like ?"#, vec![P(Val::Str({
             let mut s = b"%".to_vec();
@@ -523,11 +661,17 @@ fn dev_index(cx: &Cx) -> R {
 }
 
 fn dev_show(cx: &Cx) -> R {
+    if let Some(r) = authorize_device(cx, &cx.bound[0])? {
+        return Ok(r);
+    }
     cx.ok(device_one(cx, &cx.bound[0])?, "")
 }
 
 fn dev_enable(cx: &Cx) -> R {
     let mut d = cx.bound[0].clone();
+    if let Some(r) = authorize_device(cx, &d)? {
+        return Ok(r);
+    }
     if !d.is_null("deleted_at") {
         cx.update("devices", &mut d, vec![("deleted_at", Val::Null, Cast::Date)])?;
     }
@@ -538,6 +682,9 @@ fn dev_enable(cx: &Cx) -> R {
 
 fn dev_disable(cx: &Cx) -> R {
     let d = &cx.bound[0];
+    if let Some(r) = authorize_device(cx, d)? {
+        return Ok(r);
+    }
     // SoftDeletes::runSoftDelete: deleted_at and updated_at in one UPDATE
     let ts = cx.ts();
     db::exec(cx.c, r#"update "devices" set "deleted_at" = ?, "updated_at" = ? where "id" = ?"#, &[P(Val::str(&ts)), P(Val::str(&ts)), P(d.val("id"))])?;
@@ -548,8 +695,11 @@ fn dev_disable(cx: &Cx) -> R {
 
 fn dev_destroy(cx: &Cx) -> R {
     let d = &cx.bound[0];
+    if let Some(r) = authorize_device(cx, d)? {
+        return Ok(r);
+    }
     let from_books = request_boolean(cx.input, "remove_from_address_books");
-    if from_books && !crate::admin::token_allows(&cx.token, "address_book", "rw")? {
+    if from_books && !crate::admin::token_grants(cx.c, &cx.token, &cx.user, "address_book", "rw")? {
         return cx.fail("Token lacks 'rw' permission on 'address_book'.", 403, 403);
     }
     let rid_val = d.val("rustdesk_id");
@@ -581,6 +731,9 @@ fn remove_entries(cx: &Cx, ids: &[Val], source: &str) -> Result<i64, Fault> {
     for book_id in order {
         let mine: Vec<&Row> = entries.iter().filter(|e| e.val("address_book_id") == book_id).collect();
         let Some(book) = db::first(cx.c, r#"select * from "address_books" where "id" = ?"#, &[P(book_id.clone())])? else { continue };
+        if !is_admin(cx) && crate::pages::kit::book_permission(cx.c, &cx.user, &book, None)? < crate::pages::kit::PERM_READ_WRITE {
+            continue;
+        }
         let entry_ids: Vec<Val> = mine.iter().map(|e| e.val("id")).collect();
         db::exec(cx.c, &format!(r#"delete from "address_book_entries" where "id" in ({})"#, marks(entry_ids.len())), &entry_ids.iter().map(|v| P(v.clone())).collect::<Vec<_>>())?;
         let n = mine.len();
@@ -626,6 +779,9 @@ fn device_updated(cx: &Cx, d: &mut Row, changed: &[String]) -> Result<(), Fault>
 
 fn dev_assign(cx: &Cx) -> R {
     let mut d = cx.bound[0].clone();
+    if let Some(r) = authorize_device(cx, &d)? {
+        return Ok(r);
+    }
     let mut changes: Vec<(&str, Val, Cast)> = vec![];
     if cx.input.has("user_id") || cx.input.has("user_name") {
         let user = resolve(cx, "users", false, "user_id", "user_name", "username")?;
@@ -638,6 +794,11 @@ fn dev_assign(cx: &Cx) -> R {
         let group = resolve(cx, "device_groups", false, "device_group_id", "device_group_name", "name")?;
         if (filled(cx.input, "device_group_id")? || filled(cx.input, "device_group_name")?) && group.is_none() {
             return cx.fail("Device group not found.", 404, 1);
+        }
+        if let Some(g) = &group {
+            if !is_admin(cx) && g.val("id") != d.val("device_group_id") && !accessible_device_groups(cx)?.contains(&g.id()) {
+                return cx.fail("Device group not found.", 404, 1);
+            }
         }
         changes.push(("device_group_id", group.map_or(Val::Null, |g| g.val("id")), Cast::Plain));
     }
@@ -733,6 +894,16 @@ fn ug_member(cx: &Cx, add: bool) -> R {
     let Some(user) = resolve(cx, "users", false, "user_id", "user_name", "username")? else {
         return cx.fail("User not found.", 404, 1);
     };
+    if !is_admin(cx) {
+        if let Some(r) = guard_target(cx, &user)? {
+            return Ok(r);
+        }
+        let granted = user_group_granted_device_groups(cx, &g.val("id"))?;
+        let allowed = accessible_device_groups(cx)?;
+        if granted.iter().any(|gid| !allowed.contains(gid)) {
+            return cx.fail("This group grants access to devices the token owner cannot see.", 403, 403);
+        }
+    }
     let gname = text(&g.val("name"))?;
     let uname = text(&user.val("username"))?;
     if add {
@@ -767,11 +938,15 @@ const DEVICES_COUNT_SELECT: &str = r#""device_groups".*, (select count(*) from "
 fn dg_json(cx: &Cx, g: &Row, members: bool) -> Result<Val, Fault> {
     let mut pairs = vec![("id", g.val("id")), ("name", g.val("name")), ("note", g.val("note")), ("devices_count", devices_count(cx, g)?)];
     if members {
-        let rows = db::rows(
+        let mut rows = db::rows(
             cx.c,
-            r#"select "id", "rustdesk_id", "alias", "hostname" from "devices" where "devices"."device_group_id" = ? and "devices"."device_group_id" is not null and "devices"."deleted_at" is null order by "rustdesk_id" asc"#,
+            r#"select "id", "rustdesk_id", "alias", "hostname", "user_id", "device_group_id" from "devices" where "devices"."device_group_id" = ? and "devices"."device_group_id" is not null and "devices"."deleted_at" is null order by "rustdesk_id" asc"#,
             &[P(g.val("id"))],
         )?;
+        if !is_admin(cx) {
+            let allowed = accessible_device_groups(cx)?;
+            rows.retain(|d| d.val("user_id") == cx.user.val("id") || (!d.is_null("device_group_id") && allowed.contains(&d.val("device_group_id").to_int())));
+        }
         pairs.push((
             "devices",
             list(rows.iter().map(|d| obj(vec![("id", d.val("id")), ("rustdesk_id", d.val("rustdesk_id")), ("alias", d.val("alias")), ("hostname", d.val("hostname"))])).collect()),
@@ -841,6 +1016,12 @@ fn dg_member(cx: &Cx, add: bool) -> R {
     let Some(mut device) = resolve(cx, "devices", true, "device_id", "rustdesk_id", "rustdesk_id")? else {
         return cx.fail("Device not found.", 404, 1);
     };
+    if !device_ownership_visible(cx, &device)? {
+        return cx.fail("Device not found.", 404, 1);
+    }
+    if add && !is_admin(cx) && !accessible_device_groups(cx)?.contains(&g.id()) {
+        return cx.fail("The token owner has no access to this device group.", 403, 403);
+    }
     let gname = text(&g.val("name"))?;
     let rid = text(&device.val("rustdesk_id"))?;
     if add {
@@ -892,6 +1073,7 @@ fn book_json(cx: &Cx, b: &Row, owner: Option<Option<&Row>>) -> Result<Val, Fault
 
 fn ab_index(cx: &Cx) -> R {
     let mut w = W::new();
+    visible_books_where(cx, &mut w)?;
     if filled(cx.input, "name")? {
         w.add(r#""name" like ?"#, vec![P(cx.like("name")?)]);
     }
@@ -903,6 +1085,9 @@ fn ab_index(cx: &Cx) -> R {
 }
 
 fn ab_show(cx: &Cx) -> R {
+    if let Some(r) = authorize_book(cx, &cx.bound[0], crate::pages::kit::PERM_READ)? {
+        return Ok(r);
+    }
     cx.ok(book_json(cx, &cx.bound[0], None)?, "")
 }
 
@@ -918,10 +1103,20 @@ fn ab_store(cx: &Cx) -> R {
     // AddressBook::creating
     cols.insert(0, ("guid".into(), Val::str(&laravel::uuid4())));
     // books need an owner: the token's creator when the caller names none
-    match cols.iter_mut().find(|(k, _)| k == "owner_user_id") {
-        Some((_, v)) if matches!(v, Val::Null) => *v = cx.user.val("id"),
-        Some(_) => {}
-        None => cols.push(("owner_user_id".into(), cx.user.val("id"))),
+    let owner_val = match cols.iter_mut().find(|(k, _)| k == "owner_user_id") {
+        Some((_, v)) if matches!(v, Val::Null) => {
+            *v = cx.user.val("id");
+            v.clone()
+        }
+        Some((_, v)) => v.clone(),
+        None => {
+            let v = cx.user.val("id");
+            cols.push(("owner_user_id".into(), v.clone()));
+            v
+        }
+    };
+    if let Some(r) = authorize_owner(cx, &owner_val)? {
+        return Ok(r);
     }
     let book = cx.create("address_books", as_refs(&cols))?;
     let guid = text(&book.val("guid"))?;
@@ -931,12 +1126,22 @@ fn ab_store(cx: &Cx) -> R {
 
 fn ab_update(cx: &Cx) -> R {
     let mut b = cx.bound[0].clone();
+    if let Some(r) = authorize_book(cx, &b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let rules: &[(&str, &[Rule])] = &[
         ("name", &[Rule::Sometimes, Rule::Required, Rule::String, Rule::Max(255)]),
         ("owner_user_id", &[Rule::Nullable, Rule::Integer, Rule::Exists("users", "id")]),
         ("note", &[Rule::Nullable, Rule::String]),
     ];
     let data = try_valid!(validated(cx, rules));
+    if let Some(new_owner) = data.get_str("owner_user_id") {
+        if *new_owner != b.val("owner_user_id") {
+            if let Some(r) = authorize_owner(cx, new_owner)? {
+                return Ok(r);
+            }
+        }
+    }
     let changes: Vec<(&str, Val, Cast)> = ["name", "owner_user_id", "note"].iter().filter_map(|k| data.get_str(k).map(|v| (*k, v.clone(), Cast::Plain))).collect();
     cx.update("address_books", &mut b, changes)?;
     let guid = text(&b.val("guid"))?;
@@ -946,6 +1151,12 @@ fn ab_update(cx: &Cx) -> R {
 
 fn ab_destroy(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
+    if b.val("is_personal").to_bool() && !is_admin(cx) {
+        return cx.fail("A personal address book cannot be deleted.", 403, 403);
+    }
     let guid = text(&b.val("guid"))?;
     delete_book(cx, b)?;
     cx.audit("address-book.delete", &format!("Deleted address book {} (API)", text(&b.val("name"))?), Some("address_book"), Some(&guid))?;
@@ -973,6 +1184,9 @@ fn peer_json(e: &Row) -> Result<Val, Fault> {
 }
 
 fn ab_peers(cx: &Cx) -> R {
+    if let Some(r) = authorize_book(cx, &cx.bound[0], crate::pages::kit::PERM_READ)? {
+        return Ok(r);
+    }
     let rows = db::rows(cx.c, r#"select * from "address_book_entries" where "address_book_entries"."address_book_id" = ? and "address_book_entries"."address_book_id" is not null order by "rustdesk_id" asc"#, &[P(cx.bound[0].val("id"))])?;
     cx.ok(list(rows.iter().map(peer_json).collect::<Result<_, _>>()?), "")
 }
@@ -996,6 +1210,9 @@ fn validate_peer(cx: &Cx, partial: bool) -> Result<Result<Arr, Reply>, Fault> {
 
 fn ab_peer_store(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_READ_WRITE)? {
+        return Ok(r);
+    }
     let data = try_valid!(validate_peer(cx, false));
     let mut cols: Vec<(String, Val)> = vec![];
     for (k, v) in pairs(&data) {
@@ -1011,6 +1228,9 @@ fn ab_peer_store(cx: &Cx) -> R {
 
 fn ab_peer_update(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_READ_WRITE)? {
+        return Ok(r);
+    }
     let mut peer = cx.bound[1].clone();
     if peer.val("address_book_id") != b.val("id") {
         return cx.abort_404();
@@ -1033,6 +1253,9 @@ fn ab_peer_update(cx: &Cx) -> R {
 
 fn ab_peer_destroy(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_READ_WRITE)? {
+        return Ok(r);
+    }
     let peer = &cx.bound[1];
     if peer.val("address_book_id") != b.val("id") {
         return cx.abort_404();
@@ -1049,12 +1272,18 @@ fn tag_json(t: &Row) -> Val {
 }
 
 fn ab_tags(cx: &Cx) -> R {
+    if let Some(r) = authorize_book(cx, &cx.bound[0], crate::pages::kit::PERM_READ)? {
+        return Ok(r);
+    }
     let rows = db::rows(cx.c, r#"select * from "tags" where "tags"."address_book_id" = ? and "tags"."address_book_id" is not null order by "name" asc"#, &[P(cx.bound[0].val("id"))])?;
     cx.ok(list(rows.iter().map(tag_json).collect()), "")
 }
 
 fn ab_tag_store(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let rules: &[(&str, &[Rule])] = &[("name", &[Rule::Required, Rule::String, Rule::Max(255)]), ("color", &[Rule::Nullable, Rule::String, Rule::Max(32)])];
     let data = try_valid!(validated(cx, rules));
     let mut cols = pairs(&data);
@@ -1067,6 +1296,9 @@ fn ab_tag_store(cx: &Cx) -> R {
 
 fn ab_tag_update(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let mut tag = cx.bound[1].clone();
     if tag.val("address_book_id") != b.val("id") {
         return cx.abort_404();
@@ -1082,6 +1314,9 @@ fn ab_tag_update(cx: &Cx) -> R {
 
 fn ab_tag_destroy(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let tag = &cx.bound[1];
     if tag.val("address_book_id") != b.val("id") {
         return cx.abort_404();
@@ -1098,6 +1333,9 @@ fn rule_json(r: &Row) -> Val {
 }
 
 fn ab_rules(cx: &Cx) -> R {
+    if let Some(r) = authorize_book(cx, &cx.bound[0], crate::pages::kit::PERM_READ)? {
+        return Ok(r);
+    }
     let rows = db::rows(cx.c, r#"select * from "address_book_rules" where "address_book_rules"."address_book_id" = ? and "address_book_rules"."address_book_id" is not null"#, &[P(cx.bound[0].val("id"))])?;
     cx.ok(list(rows.iter().map(rule_json).collect()), "")
 }
@@ -1107,6 +1345,9 @@ const PERMISSIONS: &[&str] = &["1", "2", "3"];
 
 fn ab_rule_store(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let rules: &[(&str, &[Rule])] = &[
         ("subject_type", &[Rule::Required, Rule::In(SUBJECTS)]),
         ("subject_id", &[Rule::Nullable, Rule::Integer]),
@@ -1129,6 +1370,9 @@ fn ab_rule_store(cx: &Cx) -> R {
 
 fn ab_rule_update(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let mut rule = cx.bound[1].clone();
     if rule.val("address_book_id") != b.val("id") {
         return cx.abort_404();
@@ -1148,6 +1392,9 @@ fn ab_rule_update(cx: &Cx) -> R {
 
 fn ab_rule_destroy(cx: &Cx) -> R {
     let b = &cx.bound[0];
+    if let Some(r) = authorize_book(cx, b, crate::pages::kit::PERM_FULL)? {
+        return Ok(r);
+    }
     let rule = &cx.bound[1];
     if rule.val("address_book_id") != b.val("id") {
         return cx.abort_404();
@@ -1197,6 +1444,7 @@ fn peer_filter(cx: &Cx, w: &mut W) -> Result<(), Fault> {
 
 fn au_conn(cx: &Cx) -> R {
     let mut w = W::new();
+    visible_devices_audit_where(cx, &mut w)?;
     like_filter(cx, &mut w, "id", "rustdesk_id")?;
     peer_filter(cx, &mut w)?;
     eq_filter(cx, &mut w, "action", "action")?;
@@ -1258,6 +1506,7 @@ fn transferred_files(r: &Row) -> Result<Vec<Val>, Fault> {
 
 fn au_file(cx: &Cx) -> R {
     let mut w = W::new();
+    visible_devices_audit_where(cx, &mut w)?;
     like_filter(cx, &mut w, "id", "rustdesk_id")?;
     peer_filter(cx, &mut w)?;
     eq_filter(cx, &mut w, "direction", "direction")?;
@@ -1312,6 +1561,7 @@ fn alarm_label(typ: &Val) -> String {
 
 fn au_alarm(cx: &Cx) -> R {
     let mut w = W::new();
+    visible_devices_audit_where(cx, &mut w)?;
     like_filter(cx, &mut w, "id", "rustdesk_id")?;
     if filled(cx.input, "typ")? {
         let typ = cx.input.query("typ").map_or(0, |v| v.to_int());
@@ -1341,6 +1591,9 @@ fn au_alarm(cx: &Cx) -> R {
 }
 
 fn au_console(cx: &Cx) -> R {
+    if !crate::admin::console_allows(cx.c, &cx.user, "audit", "rw")? {
+        return cx.fail("Token owner lacks 'rw' permission on 'audit'.", 403, 403);
+    }
     let mut w = W::new();
     like_filter(cx, &mut w, "action", "action")?;
     if filled(cx.input, "operator")? {

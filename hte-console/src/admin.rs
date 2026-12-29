@@ -430,6 +430,11 @@ pub fn token_allows(token: &Row, resource: &str, required: &str) -> Result<bool,
     Ok(rank(&have)? >= level_rank(required))
 }
 
+/// `ApiToken::grants($resource, $required)`: the token matrix allows it AND the owner's current role still does.
+pub fn token_grants(c: &Connection, token: &Row, user: &Row, resource: &str, required: &str) -> Result<bool, Fault> {
+    Ok(token_allows(token, resource, required)? && console_allows(c, user, resource, required)?)
+}
+
 /// `User::consoleAllows($resource, $level)` for the token owner: administrators pass; a role-holder is answered by
 /// the role's matrix; a user with no role gets the legacy baseline (`token` is none there).
 pub(crate) fn console_allows(c: &Connection, user: &Row, resource: &str, level: &str) -> Result<bool, Fault> {
@@ -560,13 +565,18 @@ fn run(n: &Native, c: &Connection, route: &'static Route, params: Vec<Vec<u8>>, 
         Ok(None) => return with_headers(Out::R(envelope_error(401, "Unauthenticated."))),
         Err(f) => return server_error_with(fail("api-token-can", &f), &with_headers),
     }
-    match token_allows(&token, route.resource, route.level) {
-        Ok(true) => {}
-        Ok(false) => {
-            let msg = format!("Token lacks '{}' permission on '{}'.", route.level, route.resource);
-            return with_headers(Out::R(envelope_error(403, &msg)));
-        }
+    let owner_allows = match console_allows(c, &user, route.resource, route.level) {
+        Ok(b) => b,
         Err(f) => return server_error_with(fail("api-token-can", &f), &with_headers),
+    };
+    let tok_allows = match token_allows(&token, route.resource, route.level) {
+        Ok(b) => b,
+        Err(f) => return server_error_with(fail("api-token-can", &f), &with_headers),
+    };
+    if !owner_allows || !tok_allows {
+        let who = if owner_allows { "Token" } else { "Token owner" };
+        let msg = format!("{who} lacks '{}' permission on '{}'.", route.level, route.resource);
+        return with_headers(Out::R(envelope_error(403, &msg)));
     }
     // ApiToken::markUsed()
     let ts = laravel::ts(now);

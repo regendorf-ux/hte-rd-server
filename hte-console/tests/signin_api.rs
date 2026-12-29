@@ -196,14 +196,53 @@ impl H {
     async fn callback(&self, path_query: &str) -> Resp {
         self.req("GET", path_query, None, &[]).await
     }
+    /// Extract the `name=value` pair from a response's `Set-Cookie` header.
+    fn cookie_pair(resp: &Resp) -> String {
+        resp.headers.get("set-cookie").and_then(|v| v.to_str().ok()).and_then(|s| s.split(';').next()).unwrap_or("").to_string()
+    }
+    /// Extract the hidden approval form token from GET `/login/oidc/client-approve`.
+    fn approval_token(html: &str) -> String {
+        html.split(r#"name="token" value=""#).nth(1).and_then(|t| t.split('"').next()).unwrap_or("").to_string()
+    }
+    async fn approve_form(&self, cookie: &str, token: &str, decision: &str) -> Resp {
+        let body = laravel::http_build_query(&[("token", token.as_bytes()), ("decision", decision.as_bytes())]);
+        let r = self
+            .client
+            .post(format!("{}/login/oidc/client-approve", self.url))
+            .header("x-forwarded-for", "198.18.9.1")
+            .header("cookie", cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status().as_u16();
+        let headers = r.headers().clone();
+        let ct = headers.get("content-type").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+        Resp { status, ct, headers, body: r.text().await.unwrap() }
+    }
+    /// Follow a successful callback's 302 -> approval screen -> Approve POST.
+    async fn approve_redirect(&self, cb_resp: Resp) -> Resp {
+        if cb_resp.status != 302 {
+            return cb_resp;
+        }
+        let cookie = Self::cookie_pair(&cb_resp);
+        let page = self.req("GET", "/login/oidc/client-approve", None, &[("cookie", &cookie)]).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(page.headers.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("DENY"));
+        assert_eq!(page.headers.get("content-security-policy").and_then(|v| v.to_str().ok()), Some("frame-ancestors 'none'"));
+        let token = Self::approval_token(&page.body);
+        assert!(!token.is_empty(), "approval token missing");
+        self.approve_form(&cookie, &token, "approve").await
+    }
     async fn poll(&self, code: &str, id: &str) -> Resp {
         self.req("GET", &format!("/api/oidc/auth-query?code={code}&id={id}&uuid=UExBQ0VIT0xERVIhAAAA2A%3D%3D"), None, &[]).await
     }
-    /// One whole SSO sign-in: start, browser, poll. Returns (callback page, poll answer).
+    /// One whole SSO sign-in: start, browser, approve, poll. Returns (final page, poll answer).
     async fn sso(&self, id: &str, mode: &str, profile: &str) -> (Resp, Resp) {
         let (code, url) = self.oidc_start(id).await;
         let cb = self.authorize(&url, mode, profile).await;
-        let page = self.callback(&cb).await;
+        let page = self.approve_redirect(self.callback(&cb).await).await;
         (page, self.poll(&code, id).await)
     }
 }
@@ -439,11 +478,28 @@ async fn sso_sign_in_approves_and_owns_the_pending_device() {
     assert!(url.starts_with(&format!("{}/authorize?response_type=code&client_id=client-seed&redirect_uri=http%3A%2F%2F127.0.0.1%3A", h.idp)), "{url}");
     assert_eq!(h.one::<String>("select expires_at from oidc_auth_requests"), laravel::ts(T0 + 300));
     let cb = h.authorize(&url, "ok", "anna").await;
-    let page = h.callback(&cb).await;
+    let redir = h.callback(&cb).await;
+    assert_eq!(redir.status, 302, "{}", redir.body);
+    assert_eq!(redir.headers.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("DENY"));
+    assert_eq!(redir.headers.get("content-security-policy").and_then(|v| v.to_str().ok()), Some("frame-ancestors 'none'"));
+    assert!(redir.headers["location"].to_str().unwrap().ends_with("/login/oidc/client-approve"));
+    // Before explicit approval, no client token exists and polling stays pending.
+    assert_eq!(h.count("client_tokens"), 0);
+    assert_eq!(h.poll(&code, "990000202").await.json(), json!({"error": "No authed oidc is found"}));
+    let cookie = H::cookie_pair(&redir);
+    let approve_page = h.req("GET", "/login/oidc/client-approve", None, &[("cookie", &cookie)]).await;
+    assert_eq!(approve_page.status, 200);
+    assert!(approve_page.body.contains("Approve Sign-In") && approve_page.body.contains("990000202") && approve_page.body.contains("text-5eed0a01"));
+    assert!(!approve_page.body.contains("CortenDesk"));
+    let token = H::approval_token(&approve_page.body);
+    let page = h.approve_form(&cookie, &token, "approve").await;
     assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(page.headers.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("DENY"));
+    assert_eq!(page.headers.get("content-security-policy").and_then(|v| v.to_str().ok()), Some("frame-ancestors 'none'"));
     assert!(page.ct.starts_with("text/html"));
     assert!(page.body.contains("You are signed in as text-5eed0a01. You can close this tab and return to HTE Remote."));
-    assert!(page.headers.get("set-cookie").is_none(), "no console session is opened by this page");
+    // Replaying the approval submission is refused as expired.
+    assert_eq!(h.approve_form(&cookie, &token, "approve").await.status, 400);
     let v = h.poll(&code, "990000202").await.json();
     assert_eq!(v["type"], "access_token");
     assert_eq!(v["user"]["name"], "990005001");
@@ -468,7 +524,7 @@ async fn state_is_single_use_and_requests_expire() {
     // HARDENED: a second use of a completed state is refused (the previous console exchanged again and overwrote the result)
     let (code, url) = h.oidc_start("990000220").await;
     let cb = h.authorize(&url, "ok", "anna").await;
-    assert_eq!(h.callback(&cb).await.status, 200);
+    assert_eq!(h.approve_redirect(h.callback(&cb).await).await.status, 200);
     let again = h.callback(&cb).await;
     assert_eq!(again.status, 400);
     assert!(again.body.contains("This sign-in request has expired."));
@@ -476,6 +532,30 @@ async fn state_is_single_use_and_requests_expire() {
     let fresh = h.authorize(&url, "ok", "outsider").await;
     assert_eq!(h.callback(&fresh).await.status, 400);
     assert_eq!(h.poll(&code, "990000220").await.json()["user"]["name"], "990005001");
+    // denying on the approval page issues no token, logs a failed attempt, and stops the poll
+    let (code, url) = h.oidc_start("990000223").await;
+    let cb = h.authorize(&url, "ok", "anna").await;
+    let redir = h.callback(&cb).await;
+    assert_eq!(redir.status, 302);
+    let cookie = H::cookie_pair(&redir);
+    let page = h.req("GET", "/login/oidc/client-approve", None, &[("cookie", &cookie)]).await;
+    assert_eq!(page.status, 200);
+    // wrong token consumes the one-time approval and issues nothing
+    assert_eq!(h.approve_form(&cookie, "wrong", "approve").await.status, 400);
+    assert_eq!(h.count("client_tokens where device_id = '990000223'"), 0);
+    // fresh flow denied explicitly
+    let (code2, url2) = h.oidc_start("990000224").await;
+    let cb2 = h.authorize(&url2, "ok", "anna").await;
+    let redir2 = h.callback(&cb2).await;
+    let cookie2 = H::cookie_pair(&redir2);
+    let page2 = h.req("GET", "/login/oidc/client-approve", None, &[("cookie", &cookie2)]).await;
+    let tok2 = H::approval_token(&page2.body);
+    let denied = h.approve_form(&cookie2, &tok2, "deny").await;
+    assert_eq!(denied.status, 403);
+    assert_eq!(h.count("client_tokens where device_id = '990000224'"), 0);
+    assert_eq!(h.count("login_logs where device_id = '990000224' and successful = 0"), 1);
+    assert_eq!(h.poll(&code2, "990000224").await.json()["error"], "The sign-in was rejected.");
+    let _ = code;
     // a failed state is final too
     let (code, url) = h.oidc_start("990000221").await;
     let cb = h.authorize(&url, "wrong-nonce", "anna").await;

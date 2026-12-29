@@ -28,7 +28,11 @@ fn blank() -> Form {
 
 /// The token list as the card draws it (the page and Settings -> Security share it).
 pub fn card(ctx: &Ctx, c: &Connection) -> Result<Value, Fault> {
-    let tokens = db::rows(c, r#"select "api_tokens".*, "users"."username" as "creator" from "api_tokens" left join "users" on "users"."id" = "api_tokens"."user_id" order by "api_tokens"."created_at" desc"#, &[])?;
+    let tokens = if ctx.is_admin() {
+        db::rows(c, r#"select "api_tokens".*, "users"."username" as "creator" from "api_tokens" left join "users" on "users"."id" = "api_tokens"."user_id" order by "api_tokens"."created_at" desc"#, &[])?
+    } else {
+        db::rows(c, r#"select "api_tokens".*, "users"."username" as "creator" from "api_tokens" left join "users" on "users"."id" = "api_tokens"."user_id" where "api_tokens"."user_id" = ? order by "api_tokens"."created_at" desc"#, &[P(Val::Int(ctx.uid()))])?
+    };
     let items: Vec<Value> = tokens
         .iter()
         .map(|t| {
@@ -161,8 +165,10 @@ pub fn revoke(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
     }
     let id = Body::of(req).int("id");
     if let Some(t) = find(c, "api_tokens", id)? {
-        db::exec(c, r#"delete from "api_tokens" where "id" = ?"#, &[P(Val::Int(id))])?;
-        audit(ctx, c, "api-token.revoke", &format!("Revoked API token {}", s(&t, "name")), Some("api_token"), Some(&id.to_string()))?;
+        if ctx.is_admin() || t.val("user_id").to_int() == ctx.uid() {
+            db::exec(c, r#"delete from "api_tokens" where "id" = ?"#, &[P(Val::Int(id))])?;
+            audit(ctx, c, "api-token.revoke", &format!("Revoked API token {}", s(&t, "name")), Some("api_token"), Some(&id.to_string()))?;
+        }
     }
     Ok(Reply::Redirect("/api-tokens".into()))
 }

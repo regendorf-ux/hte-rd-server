@@ -2,6 +2,25 @@
 
 New HTE code (AGPL-3.0), not a change to upstream. The fork-level statement is `../HTE.md`.
 
+## 2.5.3 (2026-12-29): CortenDesk 1.24.3 security and web client fixes
+`hbbs` is unchanged (`1.5.1-hte.2`, upstream CortenDesk Server 1.5.1).
+- Device UUID guard (`src/sync.rs`): once a device has a stored `uuid`, heartbeats and sysinfo with an empty `uuid` are rejected like any other mismatch.
+- Admin-only backups (`src/pages/backups.rs`, `src/pages/settings.rs`, `templates/settings/index.html`): backup listing, creation, settings, test,
+  restore, upload, delete and downloads require `is_admin` (403 for non-admins even with `setting: rw`); the Backups tab is hidden from non-admins
+  and `?tab=backups` falls back to Server. Maintenance log pruning (`POST /settings/prune`) stays on `setting: rw`.
+- Client SSO browser approval (`src/api.rs`, `src/signin.rs`): `GET /login/oidc/client-callback` now stores the resolved account without issuing a
+  client token and redirects to `GET|POST /login/oidc/client-approve`, an unframeable confirmation screen (`X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'`) naming the requesting device and account. A one-time cookie handle and form token ensure one
+  Approve/Reject answer per sign-in.
+- Delegated API token scoping (`src/admin.rs`, `src/device_cli.rs`, `src/admin_ctl.rs`, `src/pages/api_tokens.rs`): `api-token-can` and `--assign`
+  check both the token matrix and the owner's current role (`token_grants`), non-admin token owners are scoped to their console reach across users,
+  devices, device groups, user-group membership, address books and audits, and non-admins only list/revoke their own API tokens.
+- Web client: the bundle in `rdclient/` is upstream's CortenDesk 1.24.3 build (Shift release recovery and `#rd-screen` scroll wrapper). Image label
+  `com.hte.remote.upstream.cortendesk-webclient` 1.24.3.
+- Defensive `APP_URL` fallback (`src/signin.rs`): `State::from_env` falls back to `APP_URL` when `HTE_CONSOLE_PUBLIC_URL` is unset.
+- Not applicable to `hte-console`: default `changeme` password change prompt (HTE Remote has no default password), PHP/Composer dependency updates
+  (Rust console), and file-based health probe limiter (HTE uses an in-memory limiter).
+
 ## 2.5.2 (2026-12-19): CortenDesk 1.24.1 and 1.24.2 ported where applicable
 `hbbs` is unchanged (`1.5.1-hte.2`, upstream CortenDesk Server 1.5.1).
 - Web client: the bundle in `rdclient/` is upstream's CortenDesk 1.24.2 build (same branding substitutions, all still matching). Includes

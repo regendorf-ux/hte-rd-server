@@ -657,6 +657,7 @@
     </div>
 
     {# =========================== BACKUPS =========================== #}
+    {% if is_admin %}
     <div class="tab-pane {{ 'show active' if tab == 'backups' else '' }}" data-rd-pane="backups">
         {% if backups.notice %}<div class="alert alert-{{ backups.notice.tone }} py-2 mb-3" style="white-space: pre-line;">{{ backups.notice.text }}</div>{% endif %}
         {% if backups.saved %}<div class="alert alert-success py-2 mb-3">Backup settings saved.</div>{% endif %}
@@ -788,6 +789,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
 </div>
 </form>

@@ -276,13 +276,31 @@ pub async fn run(dir: &Path, base: &str, s: &Sanitiser) -> Result<Report, String
             continue;
         }
         pace.wait(&fx).await;
-        let resp = match rq.send().await {
+        let mut resp = match rq.send().await {
             Ok(r) => r,
             Err(e) => {
                 report.differences.push(format!("{name}: request failed: {e}"));
                 continue;
             }
         };
+        // Since 2.5.3 (CortenDesk 1.24.3), a verified client OIDC callback redirects to the browser approval screen.
+        if path == "/login/oidc/client-callback" && resp.status().as_u16() == 302 {
+            let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let cookie = resp.headers().get("set-cookie").and_then(|v| v.to_str().ok()).and_then(|s| s.split(';').next()).unwrap_or("").to_string();
+            if loc.ends_with("/login/oidc/client-approve") && !cookie.is_empty() {
+                let page_resp = client.get(&loc).header("cookie", &cookie).send().await.map_err(|e| e.to_string())?;
+                let page_html = page_resp.text().await.map_err(|e| e.to_string())?;
+                let token = page_html.split(r#"name="token" value=""#).nth(1).and_then(|t| t.split('"').next()).unwrap_or("").to_string();
+                resp = client
+                    .post(&loc)
+                    .header("cookie", &cookie)
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(crate::laravel::http_build_query(&[("token", token.as_bytes()), ("decision", b"approve")]))
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
         let status = resp.status().as_u16();
         let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         if let Some(caps) = fx["capture_header"].as_object() {

@@ -20,7 +20,7 @@ UPDATE users SET username = 'user-5eed0599', name = 'text-5eed0599', email = 'us
 -- the image's first start made an administrator of its own (random name): the lists here hold only this world
 DELETE FROM users WHERE id < 900000;
 
-INSERT INTO roles (id, name, description, permissions, created_at, updated_at) VALUES (950101, 'text-5eed0701', NULL, '{"token":"rw","device":"r"}', datetime('now'), datetime('now'));
+INSERT INTO roles (id, name, description, permissions, created_at, updated_at) VALUES (950101, 'text-5eed0701', NULL, '{"token":"rw","device":"r","group":"rw","address_book":"r"}', datetime('now'), datetime('now'));
 
 INSERT INTO users (id, username, name, email, note, password, is_admin, is_active, role_id, remember_token, created_at, updated_at) VALUES
  (950001, 'user-5eed0501', 'text-5eed0501', 'user-5eed050001@example.invalid', NULL, 'x', 1, 1, NULL, NULL, datetime('now'), datetime('now')),

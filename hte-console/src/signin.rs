@@ -56,6 +56,18 @@ pub struct Challenge {
     pub code_hash: Option<String>,
 }
 
+/// Lifetime of the browser approval screen between the IdP callback and Approve/Reject.
+pub const APPROVAL_TTL: i64 = 600;
+/// Cookie holding the one-time handle for `/login/oidc/client-approve`.
+pub const APPROVAL_COOKIE: &str = "hte_oidc_approval";
+
+#[derive(Clone, Debug)]
+pub struct ClientApproval {
+    pub pending_id: i64,
+    pub form_token: String,
+    pub expires_at: i64,
+}
+
 /// Process memory phase 2 needs besides the database.
 pub struct State {
     pub oidc: crate::oidc::Oidc,
@@ -64,6 +76,8 @@ pub struct State {
     pub alarms: std::sync::Mutex<crate::api::Nonces>,
     /// Browser callbacks being completed right now, by state (a second use of one state waits for nothing: refused).
     pub inflight: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Pending client SSO browser approvals, keyed by the opaque `hte_oidc_approval` cookie value.
+    pub approvals: std::sync::Mutex<std::collections::HashMap<String, ClientApproval>>,
     /// `HTE_CONSOLE_PUBLIC_URL`: the console's own origin as browsers and the identity provider know it. When set,
     /// the OIDC redirect URI and the page's links come from it, never from the request's Host header.
     pub public_url: Option<String>,
@@ -78,13 +92,18 @@ impl State {
             challenges: std::sync::Mutex::new(crate::api::Generations::new(CHALLENGE_TTL, 100_000)),
             alarms: std::sync::Mutex::new(crate::api::Nonces::default()),
             inflight: std::sync::Mutex::new(Default::default()),
+            approvals: std::sync::Mutex::new(Default::default()),
             public_url: public_url.map(|u| u.trim_end_matches('/').to_string()),
             app_name,
         }
     }
 
     pub fn from_env() -> State {
-        let public = crate::envvar::var("HTE_CONSOLE_PUBLIC_URL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let public = crate::envvar::var("HTE_CONSOLE_PUBLIC_URL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .or_else(|| crate::envvar::var("APP_URL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()));
         let app_name = crate::envvar::var("APP_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "HTE Remote".into());
         State::new(crate::oidc::Oidc::from_env(), public, app_name)
     }
@@ -700,9 +719,8 @@ pub fn callback_start(n: &Native, c: &Connection, input: &Input, now: i64) -> Re
     if expired_row(&row, now)? || !php::hash_equals(&row.val("state").to_php_string()?, &state) {
         return Ok(expired);
     }
-    // Hardened: a state completes once. The previous console would exchange again and overwrite the result (a reload after success
-    // turned it into a failure; a second code could replace the token the client is about to collect).
-    if !row.is_null("authorized_at") || row.val("failure").to_bool() {
+    // Hardened: a state completes once (and once handed to the approval screen cannot be re-exchanged).
+    if !row.is_null("authorized_at") || !row.is_null("user_id") || row.val("failure").to_bool() {
         return Ok(expired);
     }
     if input.query("error").map_or(false, Val::to_bool) {
@@ -743,14 +761,44 @@ fn oidc_log(c: &Connection, row: &Row, username: Option<&Val>, user_id: Val, ok:
     Ok(())
 }
 
-/// The second half of the callback, after the token exchange: resolve the person, issue the token, approve the
-/// device, record the result for the client's poll.
-pub fn callback_finish(c: &Connection, row: &Row, claims: Result<Val, OidcError>, ip: &str, now: i64) -> Result<Page, Fault> {
+/// Outcome of the OIDC callback once the IdP code has been exchanged.
+pub enum CallbackResult {
+    Page(Page),
+    Approve { cookie_id: String },
+}
+
+fn expired_page() -> Page {
+    Page { status: 400, ok: false, message: EXPIRED_PAGE.into() }
+}
+
+/// The pending sign-in row while it can still be approved or denied.
+fn awaiting_approval(c: &Connection, pending_id: i64, now: i64) -> Result<Option<(Row, Row)>, Fault> {
+    if pending_id <= 0 {
+        return Ok(None);
+    }
+    let Some(row) = db::first(c, r#"select * from "oidc_auth_requests" where "id" = ? limit 1"#, &[P(Val::Int(pending_id))])? else {
+        return Ok(None);
+    };
+    if expired_row(&row, now)? || !row.is_null("authorized_at") || row.val("failure").to_bool() || row.is_null("user_id") {
+        return Ok(None);
+    }
+    let Some(user) = db::first(c, r#"select * from "users" where "id" = ? limit 1"#, &[P(row.val("user_id"))])? else {
+        return Ok(None);
+    };
+    if !user.val("is_active").to_bool() {
+        return Ok(None);
+    }
+    Ok(Some((row, user)))
+}
+
+/// The second half of the callback, after the token exchange: resolve the person and hold the flow for explicit
+/// browser approval. No client token exists until `/login/oidc/client-approve` is confirmed.
+pub fn callback_finish(n: &Native, c: &Connection, row: &Row, claims: Result<Val, OidcError>, ip: &str, now: i64) -> Result<CallbackResult, Fault> {
     let claims = match claims {
         Ok(cl) => cl,
         Err(OidcError::Msg(m)) => {
             tracing::warn!(error = %m, "OIDC: client callback failed");
-            return callback_fail(c, row, &m, now);
+            return Ok(CallbackResult::Page(callback_fail(c, row, &m, now)?));
         }
         Err(OidcError::Fault(f)) => return Err(f),
     };
@@ -760,25 +808,175 @@ pub fn callback_finish(c: &Connection, row: &Row, claims: Result<Val, OidcError>
         crate::resolver::Outcome::Refused(m) => {
             oidc_log(c, row, None, Val::Null, false, ip, now)?;
             tracing::info!("OIDC: client sign-in refused by the account rules");
-            return callback_fail(c, row, &m, now);
+            return Ok(CallbackResult::Page(callback_fail(c, row, &m, now)?));
         }
     };
+    let mut row = row.clone();
+    let ts = laravel::ts(now);
+    db::update_dirty(c, "oidc_auth_requests", &mut row, vec![("user_id", user.val("id"), Cast::Plain)], &ts)?;
+    let cookie_id = laravel::str_random(40);
+    let form_token = laravel::str_random(40);
+    {
+        let mut map = n.signin.approvals.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, v| v.expires_at > now);
+        if map.len() >= 10_000 {
+            if let Some(k) = map.keys().next().cloned() {
+                map.remove(&k);
+            }
+        }
+        map.insert(cookie_id.clone(), ClientApproval { pending_id: row.id(), form_token, expires_at: now + APPROVAL_TTL });
+    }
+    tracing::info!("OIDC: client callback verified, awaiting browser approval");
+    Ok(CallbackResult::Approve { cookie_id })
+}
+
+/// GET /login/oidc/client-approve: inspect the pending approval without consuming it.
+pub fn approval_show(n: &Native, c: &Connection, cookie_id: Option<&str>, now: i64) -> Result<Result<(Row, Row, String), Page>, Fault> {
+    let Some(cid) = cookie_id.filter(|s| !s.is_empty()) else {
+        return Ok(Err(expired_page()));
+    };
+    let found = {
+        let map = n.signin.approvals.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(cid).filter(|v| v.expires_at > now).cloned()
+    };
+    let Some(approval) = found else {
+        return Ok(Err(expired_page()));
+    };
+    let Some((row, user)) = awaiting_approval(c, approval.pending_id, now)? else {
+        return Ok(Err(expired_page()));
+    };
+    Ok(Ok((row, user, approval.form_token)))
+}
+
+/// POST /login/oidc/client-approve: one answer per sign-in; a client token is issued here and nowhere else in SSO.
+pub fn approval_submit(n: &Native, c: &Connection, cookie_id: Option<&str>, input: &Input, ip: &str, now: i64) -> Result<Page, Fault> {
+    let approval = cookie_id.filter(|s| !s.is_empty()).and_then(|cid| n.signin.approvals.lock().unwrap_or_else(|e| e.into_inner()).remove(cid));
+    let Some(approval) = approval.filter(|v| v.expires_at > now) else {
+        return Ok(expired_page());
+    };
+    let posted_token = input.string("token")?;
+    if !php::hash_equals(approval.form_token.as_bytes(), &posted_token) {
+        return Ok(expired_page());
+    }
+    let Some((mut row, user)) = awaiting_approval(c, approval.pending_id, now)? else {
+        return Ok(expired_page());
+    };
+    let decision = input.string("decision")?;
+    if decision != b"approve" {
+        oidc_log(c, &row, Some(&user.val("username")), Val::Null, false, ip, now)?;
+        tracing::info!("OIDC: client sign-in denied on approval page");
+        return callback_fail(c, &row, "The sign-in was rejected.", now);
+    }
     let token = issue_token(c, &user, row.val("device_id"), row.val("device_uuid"), row.val("device_os"), row.val("device_name"), row.val("client_type"), now)?;
     signed_in(c, &user, &row.val("device_id"), &row.val("device_uuid"), &row.val("device_os"), None, now)?;
-    let mut row = row.clone();
     let ts = laravel::ts(now);
     db::update_dirty(
         c,
         "oidc_auth_requests",
         &mut row,
-        vec![("user_id", user.val("id"), Cast::Plain), ("access_token", Val::str(&token), Cast::Plain), ("authorized_at", Val::str(&ts), Cast::Date)],
+        vec![("access_token", Val::str(&token), Cast::Plain), ("authorized_at", Val::str(&ts), Cast::Date)],
         &ts,
     )?;
-    oidc_log(c, &row, Some(&user.val("username")), row.val("user_id"), true, ip, now)?;
-    tracing::info!("OIDC: client signed in, token held for the poll");
+    oidc_log(c, &row, Some(&user.val("username")), user.val("id"), true, ip, now)?;
+    tracing::info!("OIDC: client signed in after browser approval, token held for the poll");
     let display = if user.val("name").to_bool() { user.val("name") } else { user.val("username") };
     let display = String::from_utf8_lossy(&display.to_php_string()?).into_owned();
     Ok(Page { status: 200, ok: true, message: format!("You are signed in as {display}. You can close this tab and return to HTE Remote.") })
+}
+
+/// The explicit approval screen before issuing a client token (matches upstream `oidc-client-approve`, HTE Remote branding).
+pub fn render_approval_page(row: &Row, user: &Row, form_token: &str, root: &str, app_name: &str, version: &str) -> String {
+    let e = laravel::e;
+    let asset = |path: &str| e(&format!("{root}/{path}?v={version}"));
+    let display = if user.val("name").to_bool() { user.val("name") } else { user.val("username") };
+    let display = String::from_utf8_lossy(&display.to_php_string().unwrap_or_default()).into_owned();
+    let field = |col: &str| {
+        let v = String::from_utf8_lossy(&row.val(col).to_php_string().unwrap_or_default()).into_owned();
+        if v.trim().is_empty() { "-".to_string() } else { v }
+    };
+    let css = ["assets/vendor/bootstrap/bootstrap.min.css", "assets/vendor/remixicon/remixicon.css", "assets/fonts/figtree/figtree.css", "assets/css/spacing.css", "assets/css/shell.css", "assets/css/hte-remote.css", "assets/css/hte-brand.css", "assets/css/hte-auth.css"]
+        .iter()
+        .map(|c| format!("    <link href=\"{}\" rel=\"stylesheet\" type=\"text/css\"/>\n", asset(c)))
+        .collect::<String>();
+    format!(
+        r#"
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8"/>
+    <title>Approve Sign-In | {app}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{csrf}">
+    <link rel="icon" type="image/png" href="{icon}">
+
+    <script src="{theme}"></script>
+{css}</head>
+
+<body class="hte-auth position-relative">
+
+    <div class="hte-auth-page">
+            <div class="card">
+
+        <div class="card-header rd-auth-head py-3 text-center d-flex align-items-center justify-content-center">
+            <a href="{home}" class="rd-auth-brand mb-0">
+                <img src="{logo}" alt="HTE Remote" width="60" height="60" class="rd-auth-brand-logo">
+                <span class="rd-auth-brand-wordmark">HTE <span>Remote</span></span>
+            </a>
+        </div>
+
+        <div class="card-body p-4">
+            <div class="text-center mb-4">
+                <h4 class="rd-auth-title">Approve Sign-In</h4>
+                <p class="rd-auth-sub mb-0">An HTE Remote client wants to sign in as {display}.</p>
+            </div>
+
+            <dl class="row mb-3">
+                <dt class="col-4 text-muted fw-normal">Device</dt>
+                <dd class="col-8 mb-1 text-break">{device_name}</dd>
+                <dt class="col-4 text-muted fw-normal">ID</dt>
+                <dd class="col-8 mb-1 text-break">{device_id}</dd>
+                <dt class="col-4 text-muted fw-normal">OS</dt>
+                <dd class="col-8 mb-1 text-break">{device_os}</dd>
+            </dl>
+
+            <div class="alert alert-warning" role="alert">Only approve this if you started signing in on this device a moment ago. If someone sent you the link, reject it.</div>
+
+            <form method="POST" action="{action}">
+                <input type="hidden" name="token" value="{token}">
+                <div class="d-grid gap-2">
+                    <button class="btn btn-primary" type="submit" name="decision" value="approve">
+                        <i class="ri-check-line me-1"></i> Approve
+                    </button>
+                    <button class="btn btn-light" type="submit" name="decision" value="deny">
+                        <i class="ri-close-line me-1"></i> Reject
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+        <p class="hte-auth-note">HTE Remote &mdash; self-hosted remote support</p>
+    </div>
+
+    <script src="{bundle}"></script>
+    <script src="{shell}"></script>
+</body>
+</html>
+"#,
+        app = e(app_name),
+        csrf = laravel::str_random(40),
+        icon = asset("assets/images/hte-remote.png"),
+        theme = asset("assets/js/theme-init.js"),
+        home = e(root),
+        logo = e(&format!("{root}/assets/images/hte-remote.png")),
+        display = e(&display),
+        device_name = e(&field("device_name")),
+        device_id = e(&field("device_id")),
+        device_os = e(&field("device_os")),
+        action = e(&format!("{root}/login/oidc/client-approve")),
+        token = e(form_token),
+        bundle = asset("assets/vendor/bootstrap/bootstrap.bundle.min.js"),
+        shell = asset("assets/js/shell.js"),
+    )
 }
 
 /// the previous console's view `resources/views/auth/oidc-client-result` in HTE Remote's guest layout. `root` is the console's origin.

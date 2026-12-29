@@ -7,6 +7,12 @@ is licensed under the GNU AGPL-3.0. This file lists the modifications and their 
 upstream's own record stays in `CHANGES.md`, and the credits are in `NOTICE` and `hte-console/NOTICE`. Branch `hte` is upstream's
 release tag plus the commits described here; changes to upstream files are small hooks marked `// HTE`.
 
+## HTE Remote 2.5.3 (2026-12-29) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
+
+- Ported applicable CortenDesk 1.24.3 security fixes and web client bundle into `hte-console`: empty-UUID spoofing guard, admin-only backups,
+  unframeable client SSO browser approval (`/login/oidc/client-approve`), delegated API token owner-role enforcement and console-scope checks,
+  CortenDesk 1.24.3 web client bundle, and defensive `APP_URL` fallback. Details: `hte-console/CHANGES.md`.
+
 ## HTE Remote 2.5.2 (2026-12-19) on upstream CortenDesk Server 1.5.1 (hbbs 1.5.1-hte.2)
 
 - Ported applicable CortenDesk 1.24.1 and 1.24.2 fixes into `hte-console`: web client bundle updated to 1.24.2 (touch custom scale, tablet

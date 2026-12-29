@@ -57,7 +57,7 @@ pub fn pane(ctx: &Ctx, c: &Connection, tab: &str) -> Result<Value, Fault> {
     });
     // The previous console prints the backups path whether or not the directory works, and on every tab
     out["dir"] = json!(crate::envvar::var("HTE_CONSOLE_BACKUPS_DIR").ok().or_else(|| crate::envvar::var("HTE_REMOTE_BACKUPS_PATH").ok()).filter(|v| !v.is_empty()).unwrap_or_else(|| "/data/backups".into()));
-    if tab != "backups" {
+    if tab != "backups" || !ctx.is_admin() {
         return Ok(out);
     }
     let s = backup::settings(c).map_err(Fault::Other)?;
@@ -120,9 +120,13 @@ fn writer(ctx: &Ctx) -> Option<Reply> {
     (!ctx.allows("setting", "rw")).then(|| abort(403))
 }
 
+fn admin_only(ctx: &Ctx) -> Option<Reply> {
+    (!ctx.is_admin()).then(|| abort(403))
+}
+
 /// POST /settings/backups/run: a manual backup.
 pub fn run(ctx: &Ctx, c: &Connection, _: &Req) -> Result<Reply, Fault> {
-    if let Some(r) = writer(ctx) {
+    if let Some(r) = admin_only(ctx) {
         return Ok(r);
     }
     let _ = c;
@@ -136,7 +140,7 @@ pub fn run(ctx: &Ctx, c: &Connection, _: &Req) -> Result<Reply, Fault> {
 
 /// POST /settings/backups/save: schedule and retention.
 pub fn save(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
-    if let Some(r) = writer(ctx) {
+    if let Some(r) = admin_only(ctx) {
         return Ok(r);
     }
     let body = Body::of(req);
@@ -239,7 +243,7 @@ pub fn save(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
 
 /// POST /settings/backups/test: `testTarget()`: save, then prove the saved target works.
 pub fn test(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
-    if let Some(r) = writer(ctx) {
+    if let Some(r) = admin_only(ctx) {
         return Ok(r);
     }
     let reply = save(ctx, c, req)?;
@@ -267,7 +271,7 @@ fn named(req: &Req) -> String {
 
 /// POST /settings/backups/delete
 pub fn delete(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
-    if let Some(r) = writer(ctx) {
+    if let Some(r) = admin_only(ctx) {
         return Ok(r);
     }
     let name = named(req);
@@ -291,7 +295,7 @@ pub fn delete(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
 
 /// POST /settings/backups/restore: from a stored archive.
 pub fn restore(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
-    if let Some(r) = writer(ctx) {
+    if let Some(r) = admin_only(ctx) {
         return Ok(r);
     }
     let name = named(req);
@@ -338,7 +342,7 @@ fn run_restore(ctx: &Ctx, c: &Connection, setup: &Setup, path: &std::path::Path,
 
 /// POST /settings/backups/upload: `restoreUpload()`: the file is checked and stored like any backup, then restored.
 pub fn upload(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
-    if let Some(r) = writer(ctx) {
+    if let Some(r) = admin_only(ctx) {
         return Ok(r);
     }
     let ct = req.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -365,7 +369,10 @@ pub fn upload(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
 
 /// GET /settings/backups/download
 /// `GET /settings/backups/{name}`: the previous console's own download URL (`BackupController::download`), the same file as `?name=`.
-pub fn download_by_path(_: &Ctx, _: &Connection, req: &Req) -> Result<Reply, Fault> {
+pub fn download_by_path(ctx: &Ctx, _: &Connection, req: &Req) -> Result<Reply, Fault> {
+    if let Some(r) = admin_only(ctx) {
+        return Ok(r);
+    }
     let name = req.path.rsplit('/').next().unwrap_or("");
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
         return Ok(abort(404));
@@ -374,6 +381,9 @@ pub fn download_by_path(_: &Ctx, _: &Connection, req: &Req) -> Result<Reply, Fau
 }
 
 pub fn download(ctx: &Ctx, c: &Connection, req: &Req) -> Result<Reply, Fault> {
+    if let Some(r) = admin_only(ctx) {
+        return Ok(r);
+    }
     let name = q(req, "name");
     let setup = setup()?;
     match backup::path_of(&setup.env, &name) {
